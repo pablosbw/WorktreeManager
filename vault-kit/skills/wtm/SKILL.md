@@ -63,6 +63,11 @@ wtm automation list                      # automations with their definition, er
 wtm automation get <name>                # the same for one, with its state and why it is paused
 wtm automation runs <name> [--before <run_id>] [--limit <n>]   # newest first; page with next_before
 wtm automation status <name> <run_id>    # one run: status, items and step attempts
+wtm linear teams --workspace <id>        # Linear commands use the workspace's Linear key
+wtm linear projects --workspace <id> [--team <key>]
+wtm linear project-get <name|slug|id|url> --workspace <id>   # with description, content and milestones
+wtm linear project-create --workspace <id> --input project.json
+wtm linear issue-create --workspace <id> --input issue.json
 ```
 
 Task input: `{"workspaceId":"…","branchName":"…","repoIds":["…"],"linearIssue":{"id":"<uuid>","identifier":"WOR-80","title":"…"}}`. Omit `repoIds` to include every repository. With `linearIssue`, pass Linear's exact `branchName`; an issue not started yet moves to In Progress as in the app, unless you add `"startIssue":false`.
@@ -71,13 +76,19 @@ Task input: `{"workspaceId":"…","branchName":"…","repoIds":["…"],"linearIs
 
 Pass `--subagent` when you launch the chat from a task's chat to work for you, such as an orchestrator starting one session per task: your chat shows each launched chat as a subagent, however the command ran (chained, in the background or with its output redirected), with its live status and a way to open it, and the new conversation links back to your chat. Continuing a tab with `--tab` links nothing new.
 
+Issue input with `--workspace`: `{"team":"ENG","title":"…","description":"<markdown>","project":"…","milestone":"…","state":"Todo","labels":["Bug"],"priority":2,"assignee":"me"}`. Only `team` and `title` are required; `assignee` defaults to `me` and `null` leaves it unassigned. The result's `id`, `identifier`, `title` and `branchName` are what `task create` takes.
+
+Project input: `{"name":"…","teams":["ENG"],"description":"<summary>","content":"<markdown>","lead":"me","status":"Planned","startDate":"2026-01-05","targetDate":"2026-03-31"}`. Only `name` and `teams` are required.
+
+Every team, project, label, state, user and status name must resolve, or nothing is created and the error names what did not.
+
 ## Find the current task
 
 Match `git rev-parse --show-toplevel` against `members[].path` in `wtm task list`. No match means the session is outside a WTM task.
 
 ## Safety rules
 
-- Create, change, link and delete only when the user asked for it or agreed to a proposal. Reads are always fine.
+- Create, change, link and delete only when the user asked for it or agreed to a proposal. This includes Linear issues and projects. Reads are always fine.
 - Never retry a mutation automatically after a disconnect or timeout: an accepted operation can still finish. Re-read `wtm task list` first.
 - `--force` discards uncommitted files; use it only when the user explicitly wants to lose local changes.
 - Deleting keeps Git branches and archives notes. Report `warnings` to the user; they are not failures.

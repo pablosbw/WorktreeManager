@@ -24,7 +24,13 @@ import {
 } from "../types";
 import { isAbsolutePath, joinPath } from "../platform";
 import { compareTaskPins, linearIssueUrl } from "../utils";
-import { LinearService, MarkedIssueInput, NewIssueInput } from "./linear";
+import {
+  IssueCreateInput,
+  LinearService,
+  MarkedIssueInput,
+  NewIssueInput,
+  ProjectCreateInput,
+} from "./linear";
 import { linearFailureOf } from "./linearFailure";
 import { taskLinearStore } from "./taskLinear";
 import { canAutoShelve } from "./taskShelf";
@@ -1795,6 +1801,26 @@ export class Operations {
 
   moveMarkedIssue(workspaceId: string, marker: string, state: string, issue?: string) {
     return linearFailure(this.linear(workspaceId).moveMarkedIssue(marker, state, issue));
+  }
+
+  linearTeams(workspaceId: string) {
+    return linearFailure(this.linear(workspaceId).listTeams());
+  }
+
+  linearProjects(workspaceId: string, team?: string) {
+    return linearFailure(this.linear(workspaceId).listProjects(team));
+  }
+
+  linearProject(workspaceId: string, project: string) {
+    return linearFailure(this.linear(workspaceId).getProject(project));
+  }
+
+  createLinearProject(workspaceId: string, input: ProjectCreateInput) {
+    return linearFailure(this.linear(workspaceId).createProject(input));
+  }
+
+  createLinearIssue(workspaceId: string, input: IssueCreateInput) {
+    return linearFailure(this.linear(workspaceId).createNamedIssue(input));
   }
 
   /**
