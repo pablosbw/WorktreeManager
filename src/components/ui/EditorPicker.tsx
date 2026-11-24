@@ -2,7 +2,6 @@ import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CheckIcon, ChevronDownIcon } from "./Icons";
 import { Popover } from "./Popover";
-import { IS_WINDOWS } from "../../platform";
 import { EditorApp, EDITOR_APPS } from "../../types";
 
 interface EditorPickerProps {
@@ -51,7 +50,7 @@ export function EditorPicker({ value, onChange }: EditorPickerProps) {
       {open && (
         <Popover className="absolute right-0 top-9 origin-top-right w-60 py-1">
           {EDITOR_APPS.map((app) => {
-            const installed = app.id === "vscode-web" && !IS_WINDOWS ? true : installedMap[app.id];
+            const installed = app.id === "vscode-web" ? true : installedMap[app.id];
             const isSelected = app.id === value;
             return (
               <button
