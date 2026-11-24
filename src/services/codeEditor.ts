@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { editorConfigurationDefaults } from "../editorTheme";
 import { appliedThemeColors, THEME_CHANGE_EVENT } from "../themes";
 import { TaskSurface } from "../types";
+import { loadPreference } from "./preferences";
 
 export interface EditorRuntime {
   installed: boolean;
@@ -31,8 +32,11 @@ export interface EditorInstallProgress {
   logs: string[];
 }
 export const editorInstallStatus = () => invoke<EditorInstallProgress>("vscode_install_status");
-export const editorOpen = (taskId: string, workspaceId: string, folders: string[]) =>
-  invoke<EditorSession>("vscode_open", { taskId, workspaceId, folders });
+/** Opens a task's editor; a workspace's server installs the default extensions when it starts. */
+export const editorOpen = async (taskId: string, workspaceId: string, folders: string[]) => {
+  const extensions = await loadPreference("editorExtensions").catch(() => []);
+  return invoke<EditorSession>("vscode_open", { taskId, workspaceId, folders, extensions });
+};
 export const editorClose = (taskId: string) => invoke<void>("vscode_close", { taskId });
 export const editorList = () => invoke<EditorSession[]>("vscode_list");
 

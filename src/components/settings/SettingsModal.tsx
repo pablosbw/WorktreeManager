@@ -1,5 +1,6 @@
 import { KeyboardShortcutsSettings } from "./KeyboardShortcutsSettings";
 import { CircleciSettings } from "./CircleciSettings";
+import { EditorExtensionsSettings } from "./EditorExtensionsSettings";
 import { SlackSettings } from "./SlackSettings";
 import { TypographySettings } from "./TypographySettings";
 import { FirstPromptSettings } from "./FirstPromptSettings";
@@ -15,6 +16,7 @@ import { Switch } from "../ui/Switch";
 import {
   BellIcon,
   BotIcon,
+  CodeBranchIcon,
   DocumentIcon,
   GearIcon,
   GlobeIcon,
@@ -37,6 +39,7 @@ export type SettingsSection =
   | "typography"
   | "vault"
   | "dependencies"
+  | "vscode"
   | "alerts"
   | "firstPrompt"
   | "integrations"
@@ -47,6 +50,7 @@ const SECTIONS = [
   { id: "typography", label: "Typography", icon: DocumentIcon },
   { id: "vault", label: "Obsidian vault", icon: NotebookIcon },
   { id: "dependencies", label: "Dependencies", icon: WrenchIcon },
+  { id: "vscode", label: "VSCode", icon: CodeBranchIcon },
   { id: "alerts", label: "Agent alerts", icon: BellIcon },
   { id: "firstPrompt", label: "First prompt", icon: BotIcon },
   { id: "integrations", label: "Integrations", icon: GlobeIcon },
@@ -225,6 +229,7 @@ export function SettingsModal(props: SettingsModalProps) {
                     onSave={props.onFirstPromptTemplateChange}
                   />
                 )}
+                {id === "vscode" && section === id && <EditorExtensionsSettings />}
                 {id === "theme" && (
                   <ThemeSettings
                     currentThemeId={props.themeId}
