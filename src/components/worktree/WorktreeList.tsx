@@ -664,7 +664,13 @@ export function WorktreeList({
   );
   useRecoverSkippedRows(listRef, rows.map((row) => row.task.id).join());
 
-  if (!workspace) return <WorktreeNoRepoPlaceholder />;
+  if (!workspace)
+    return (
+      <WorktreeNoRepoPlaceholder
+        sidebarCollapsed={sidebarCollapsed}
+        onExpandSidebar={onExpandSidebar}
+      />
+    );
 
   const renderCard = (task: Task, i: number) => (
     <WorktreeCard
