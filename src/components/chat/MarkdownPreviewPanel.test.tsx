@@ -120,6 +120,25 @@ describe("MarkdownPreviewPanel file editing", () => {
     expect(contents()).toHaveValue("const a = 2;\n");
   });
 
+  it("does not accept typing or cancelling while the file is being saved", async () => {
+    const { panel } = renderPanel();
+    await startEditing(panel);
+    let finishSave = () => {};
+    mocks.invoke.mockImplementationOnce(
+      () => new Promise((_, reject) => (finishSave = () => reject("disk full")))
+    );
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+
+    expect(contents()).toHaveAttribute("readonly");
+    expect(within(panel).getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+    finishSave();
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("disk full");
+    expect(contents()).not.toHaveAttribute("readonly");
+    expect(contents()).toHaveValue("const a = 2;\n");
+  });
+
   it("does not save while the agent is working", async () => {
     const { panel } = renderPanel({ busy: true });
     await startEditing(panel);

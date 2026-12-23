@@ -252,7 +252,12 @@ export function MarkdownPreviewPanel({
           </Button>
         )}
         {fileEdit && (
-          <Button variant="ghost" className="h-7 px-2 text-xs" onClick={stopEditing}>
+          <Button
+            variant="ghost"
+            className="h-7 px-2 text-xs"
+            disabled={saving}
+            onClick={stopEditing}
+          >
             Cancel
           </Button>
         )}
@@ -320,6 +325,7 @@ export function MarkdownPreviewPanel({
             <textarea
               aria-label="File contents"
               value={fileEdit.text}
+              readOnly={saving}
               onChange={(e) => changeFileEdit({ ...fileEdit, text: e.target.value })}
               spellCheck={false}
               className="diff-code h-full min-h-64 w-full resize-none bg-bg-primary p-4 text-text-primary outline-none"
