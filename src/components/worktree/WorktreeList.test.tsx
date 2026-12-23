@@ -233,14 +233,14 @@ function fixture({
 
 it("expands a collapsed sidebar when there is no workspace", () => {
   const { expandSidebar } = fixture({ tasks: [], hasWorkspace: false, sidebarCollapsed: true });
-  fireEvent.click(screen.getByTitle("Expand sidebar ([)"));
+  fireEvent.click(screen.getByLabelText("Expand sidebar"));
   expect(expandSidebar).toHaveBeenCalledOnce();
 });
 
 it("hides the expand button without a workspace while the sidebar is visible", () => {
   fixture({ tasks: [], hasWorkspace: false });
   expect(screen.getByText("Select a workspace or add one to get started")).toBeInTheDocument();
-  expect(screen.queryByTitle("Expand sidebar ([)")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Expand sidebar")).not.toBeInTheDocument();
 });
 
 it("routes pin toggles and only allows pinned tasks to be dragged", async () => {

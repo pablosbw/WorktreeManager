@@ -1,6 +1,6 @@
 import { Button } from "../ui/Button";
-import { FolderIcon, CodeBranchIcon, SidebarIcon } from "../ui/Icons";
-import { useShortcutLabels } from "../../shortcuts/runtime";
+import { FolderIcon, CodeBranchIcon } from "../ui/Icons";
+import { SidebarToggleButton } from "../ui/SidebarToggleButton";
 
 interface WorktreeNoRepoPlaceholderProps {
   sidebarCollapsed: boolean;
@@ -11,7 +11,6 @@ export function WorktreeNoRepoPlaceholder({
   sidebarCollapsed,
   onExpandSidebar,
 }: WorktreeNoRepoPlaceholderProps) {
-  const shortcutLabel = useShortcutLabels();
   return (
     <div className="flex-1 flex flex-col min-w-0">
       {sidebarCollapsed && (
@@ -19,14 +18,7 @@ export function WorktreeNoRepoPlaceholder({
           className="flex items-center px-6 h-12 border-b border-border flex-shrink-0"
           data-drag-region
         >
-          <button
-            type="button"
-            onClick={onExpandSidebar}
-            className="w-6 h-6 flex items-center justify-center rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover transition-colors cursor-pointer"
-            title={`Expand sidebar (${shortcutLabel("app.sidebar")})`}
-          >
-            <SidebarIcon size={14} />
-          </button>
+          <SidebarToggleButton action="Expand" onClick={onExpandSidebar} />
         </div>
       )}
       <div className="flex-1 flex items-center justify-center" data-drag-region>

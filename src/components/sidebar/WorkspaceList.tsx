@@ -5,7 +5,8 @@ import { Task, VaultConfig, Workspace } from "../../types";
 import { AddWorkspaceModal } from "./AddWorkspaceModal";
 import { EditWorkspaceModal } from "./EditWorkspaceModal";
 import { RemoveWorkspaceModal } from "./RemoveWorkspaceModal";
-import { PlusIcon, GearIcon, GripIcon, SidebarIcon, AutomationIcon } from "../ui/Icons";
+import { PlusIcon, GearIcon, GripIcon, AutomationIcon } from "../ui/Icons";
+import { SidebarToggleButton } from "../ui/SidebarToggleButton";
 import { ResourceMonitor } from "./ResourceMonitor";
 import { ContextMenu, MenuPosition } from "../ui/ContextMenu";
 import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, useSidebarWidth } from "../../hooks/useSidebarWidth";
@@ -195,13 +196,7 @@ export function WorkspaceList({
           <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">
             Workspaces
           </span>
-          <button
-            onClick={onCollapse}
-            className="w-6 h-6 flex items-center justify-center rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover transition-colors cursor-pointer"
-            {...tooltip("Collapse sidebar", shortcutLabel("app.sidebar"))}
-          >
-            <SidebarIcon size={14} />
-          </button>
+          <SidebarToggleButton action="Collapse" onClick={onCollapse} />
         </div>
         <button
           onClick={() => setShowAdd(true)}

@@ -6,12 +6,12 @@ import {
   RefreshIcon,
   PlusIcon,
   SearchIcon,
-  SidebarIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   RecentIcon,
 } from "../ui/Icons";
 import { tooltip } from "../ui/tooltip";
+import { SidebarToggleButton } from "../ui/SidebarToggleButton";
 import { ContextMenu, MenuPosition } from "../ui/ContextMenu";
 import { EditorApp } from "../../types";
 import { NavigationDirection, NavigationEntry } from "../../navigation/history";
@@ -94,14 +94,7 @@ export function WorktreeListHeader({
         <div className="flex items-center gap-3 min-w-0 flex-wrap">
           {sidebarCollapsed && (
             <>
-              <button
-                type="button"
-                onClick={onExpandSidebar}
-                className="w-6 h-6 flex items-center justify-center rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover transition-colors cursor-pointer"
-                {...tooltip("Expand sidebar", shortcutLabel("app.sidebar"))}
-              >
-                <SidebarIcon size={14} />
-              </button>
+              <SidebarToggleButton action="Expand" onClick={onExpandSidebar} />
               <span
                 role="separator"
                 aria-orientation="vertical"
