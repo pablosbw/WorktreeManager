@@ -255,7 +255,8 @@ fn released_entry(rel_path: &str, contents: &str) -> String {
 }
 
 fn is_released_version(released: &str, rel_path: &str, contents: &str) -> bool {
-    let entry = released_entry(rel_path, contents);
+    // Windows builds install these files with CRLF line endings; the hashes are of LF text.
+    let entry = released_entry(rel_path, &contents.replace("\r\n", "\n"));
     released.lines().any(|line| line == entry)
 }
 
@@ -912,6 +913,18 @@ mod tests {
         let file = support_file("skills/wtm-automation/reference.md");
 
         update_unedited_support_file(&reference, file, &released_old_reference()).unwrap();
+        update_unedited_support_file(&reference, file, &released_old_reference()).unwrap();
+
+        assert_eq!(fs::read_to_string(reference).unwrap(), file.contents);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn upgrade_updates_an_unedited_support_file_saved_with_crlf() {
+        let installed = OLD_REFERENCE.replace('\n', "\r\n");
+        let (root, reference) = installed_reference("support-file-crlf", &installed);
+        let file = support_file("skills/wtm-automation/reference.md");
+
         update_unedited_support_file(&reference, file, &released_old_reference()).unwrap();
 
         assert_eq!(fs::read_to_string(reference).unwrap(), file.contents);
