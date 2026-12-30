@@ -1110,6 +1110,11 @@ mod tests {
         let f = Fixture::new();
         for contents in [
             format!("User rules\n{START}\n"),
+            // Nothing may follow the end marker on its line.
+            format!(
+                "{} extra\n",
+                block(VaultAgent::Codex, &f.vault).unwrap().trim_end()
+            ),
             format!(
                 "{}{}",
                 block(VaultAgent::Codex, &f.vault).unwrap(),
