@@ -38,6 +38,7 @@ import { AppBridge } from "./services/cliBridge";
 import { editorPresentation } from "./services/codeEditor";
 import { useAgentSessions } from "./hooks/useAgentSessions";
 import { useAgentActivity } from "./hooks/useAgentActivity";
+import { useReportTaskSetups } from "./hooks/usePreparingTasks";
 import { useAttentionRotation } from "./hooks/useAttentionRotation";
 import { SurfaceSwitchDialog } from "./components/task/SurfaceSwitchDialog";
 import { NotificationTarget, embeddedSurface } from "./services/agentActivity";
@@ -400,6 +401,7 @@ function App() {
     () => takenOverTaskIds(automationInbox.items),
     [automationInbox.items]
   );
+  useReportTaskSetups();
   const agentActivity = useAgentActivity({
     tasks: state.tasks,
     sessions: agentSessions,

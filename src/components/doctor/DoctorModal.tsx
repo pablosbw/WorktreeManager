@@ -304,7 +304,7 @@ function UpdateStatus({
 
 function upToDateNote(update: ToolUpdate): string {
   if (!update.command)
-    return "Can't check for updates: installed outside Homebrew or a package manager.";
+    return `Can't check for updates: installed outside ${IS_WINDOWS ? "winget" : "Homebrew"} or a package manager.`;
   if (!update.latest) return "Could not read the latest version.";
   return "Up to date";
 }

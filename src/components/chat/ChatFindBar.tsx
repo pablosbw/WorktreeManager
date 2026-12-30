@@ -1,4 +1,5 @@
 import { KeyboardEvent, useEffect, useRef } from "react";
+import { formatShortcut, shortcut } from "../../shortcuts/catalog";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from "../ui/Icons";
 import { ChatFind } from "./useChatFind";
 
@@ -52,7 +53,7 @@ export function ChatFindBar({ find }: { find: ChatFind }) {
         type="button"
         onClick={find.previous}
         disabled={empty}
-        title="Previous match (↵)"
+        title={`Previous match (${formatShortcut(shortcut("Enter"))})`}
         aria-label="Previous match"
         className={iconButton}
       >
@@ -62,7 +63,7 @@ export function ChatFindBar({ find }: { find: ChatFind }) {
         type="button"
         onClick={find.next}
         disabled={empty}
-        title="Next match (⇧↵)"
+        title={`Next match (${formatShortcut(shortcut("Enter", "shift"))})`}
         aria-label="Next match"
         className={iconButton}
       >

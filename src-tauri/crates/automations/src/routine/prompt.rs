@@ -308,15 +308,10 @@ fn untrusted_data(input: &PromptInput) -> Vec<(&'static str, String)> {
     if let Some(payload) = input.payload {
         blocks.push(("trigger payload", payload.to_string()));
     }
-    if !input.prior.is_empty() {
-        blocks.push((
-            "outputs and receipts of previous steps",
-            to_json(input.prior),
-        ));
-    }
-    if let Some(last) = input.prior.last().filter(|last| last.led_here()) {
-        blocks.push(("findings that led here", to_json(last)));
-    }
+    blocks.extend(attempt_blocks(
+        "outputs and receipts of previous steps",
+        input.prior,
+    ));
     blocks
 }
 
@@ -330,15 +325,22 @@ fn untrusted_news(
     let item = described_item(item).filter(|_| briefing.item_changed(item));
     let mut blocks: Vec<_> = item.map(|item| ("item", item)).into_iter().collect();
     let unseen = prior.get(briefing.prior..).unwrap_or_default();
-    let (findings, earlier) = match unseen.split_last() {
+    blocks.extend(attempt_blocks(
+        "outputs and receipts of the steps since your last message",
+        unseen,
+    ));
+    blocks
+}
+
+/// The attempts under `label`, except a last one that led here, which goes only in its own block.
+fn attempt_blocks(label: &'static str, attempts: &[PriorStep]) -> Vec<(&'static str, String)> {
+    let (findings, earlier) = match attempts.split_last() {
         Some((last, earlier)) if last.led_here() => (Some(last), earlier),
-        _ => (None, unseen),
+        _ => (None, attempts),
     };
+    let mut blocks = Vec::new();
     if !earlier.is_empty() {
-        blocks.push((
-            "outputs and receipts of the steps since your last message",
-            to_json(earlier),
-        ));
+        blocks.push((label, to_json(earlier)));
     }
     if let Some(findings) = findings {
         blocks.push(("findings that led here", to_json(findings)));

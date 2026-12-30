@@ -30,6 +30,7 @@ export function AddWorkspaceModal({
   const [repos, setRepos] = useState<WorkspaceRepo[]>([]);
   const [home, setHome] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const linear = useLinearKeyValidation();
 
   useEffect(() => {
@@ -80,6 +81,7 @@ export function AddWorkspaceModal({
       setError("Validate the Linear API key before saving");
       return;
     }
+    setSaving(true);
     try {
       await onAdd({
         id: uuid(),
@@ -94,6 +96,8 @@ export function AddWorkspaceModal({
       });
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not save workspace");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -139,7 +143,9 @@ export function AddWorkspaceModal({
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => void handleSubmit()}>Add workspace</Button>
+          <Button loading={saving} onClick={() => void handleSubmit()}>
+            Add workspace
+          </Button>
         </div>
       </div>
     </Modal>

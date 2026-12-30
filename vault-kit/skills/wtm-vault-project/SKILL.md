@@ -5,7 +5,7 @@ description: Open or resume a project in the WorktreeManager Obsidian vault and 
 
 # Vault project
 
-A **project** spans issues and repositories; a **task log** is one branch. Task logs are archived with their task, so anything that outlives the branch belongs in the project. Follow the vault's `AGENTS.md` for naming, frontmatter and language.
+A **project** spans issues and repositories; a **task log** is one branch. Task logs are archived with their task, so anything that outlives the branch belongs in the project. Follow [the vault-notes skill](../vault-notes/SKILL.md) for naming, frontmatter and language.
 
 ## When to propose one
 

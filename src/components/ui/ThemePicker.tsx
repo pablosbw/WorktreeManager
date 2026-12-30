@@ -8,6 +8,7 @@ import {
   SYSTEM_THEME_ID,
   Theme,
 } from "../../themes";
+import { IS_WINDOWS } from "../../platform";
 import { CustomThemeEditor } from "./CustomThemeEditor";
 import { CheckIcon } from "./Icons";
 
@@ -121,7 +122,7 @@ export function ThemeSettings({
           name="System"
           colors={systemThemePresets.dark.colors}
           sideColors={systemThemePresets.light.colors}
-          description={`${systemThemePresets.light.name} or ${systemThemePresets.dark.name}, following macOS`}
+          description={`${systemThemePresets.light.name} or ${systemThemePresets.dark.name}, following ${IS_WINDOWS ? "Windows" : "macOS"}`}
           selected={currentThemeId === SYSTEM_THEME_ID}
           onSelect={() => onThemeChange(SYSTEM_THEME_ID)}
         />

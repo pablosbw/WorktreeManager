@@ -40,7 +40,7 @@ pub fn read(
     }
     let bytes = fs::read(&found).map_err(|e| e.to_string())?;
     Ok(MarkdownDocument {
-        path: found.to_string_lossy().to_string(),
+        path: dunce::simplified(&found).to_string_lossy().to_string(),
         text: String::from_utf8_lossy(&bytes).to_string(),
         editable: std::str::from_utf8(&bytes).is_ok() && is_inside_any(folders, &found),
     })

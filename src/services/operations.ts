@@ -65,6 +65,8 @@ import { requestChatReattach } from "../embedded/chatReattach";
 import { VaultAgent, VAULT_AGENT_LABELS } from "./vault";
 import {
   SETUP_STAGES,
+  beginTaskCreation,
+  endTaskCreation,
   SetupStatus,
   DetectedSetupPlan,
   DetectedStep,
@@ -842,10 +844,12 @@ export class Operations {
     if (input.startIssue && !input.linearIssue)
       throw new OperationError("invalid_params", "startIssue needs a linearIssue.");
     const reserved = await this.reserveWorktrees(input);
+    beginTaskCreation();
     const { task, workspace, editor, warnings, vault, defaultCheckouts } =
-      await this.createReservedTask(input, reserved, progress).finally(() =>
-        this.creations.delete(reserved.creation)
-      );
+      await this.createReservedTask(input, reserved, progress).finally(() => {
+        this.creations.delete(reserved.creation);
+        endTaskCreation();
+      });
     const setup: NonNullable<OperationResult<Task>["setup"]> = task.members.map((member) => ({
       repoId: member.repoId,
       steps: [],

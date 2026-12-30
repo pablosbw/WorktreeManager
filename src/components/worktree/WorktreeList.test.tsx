@@ -140,6 +140,8 @@ function fixture({
   agentSessions = {},
   autoDeleteFinished = { finishedDays: null, since: null },
   setupControls,
+  hasWorkspace = true,
+  sidebarCollapsed = false,
 }: {
   setupControls?: SetupControls;
   tasks?: Task[];
@@ -149,7 +151,10 @@ function fixture({
   agentActivities?: AgentActivities;
   agentSessions?: Record<string, TerminalStatus>;
   autoDeleteFinished?: AutoDeleteSettings;
+  hasWorkspace?: boolean;
+  sidebarCollapsed?: boolean;
 } = {}) {
+  const expandSidebar = vi.fn();
   const onTaskPinned = vi.fn().mockResolvedValue(undefined);
   const onTaskShelved = vi.fn().mockResolvedValue(undefined);
   const onTaskSnoozed = vi.fn().mockResolvedValue(undefined);
@@ -160,7 +165,7 @@ function fixture({
   const listProps = (tasks: Task[], workspaceId = "w1", dialogDismissals = 0) => (
     <WorktreeList
       tasks={tasks}
-      workspace={{ id: workspaceId, name: "Workspace", repos: [] }}
+      workspace={hasWorkspace ? { id: workspaceId, name: "Workspace", repos: [] } : undefined}
       vault={{ enabled: false, path: null }}
       taskActions={{
         create: vi.fn(),
@@ -188,8 +193,8 @@ function fixture({
         locationsToward: () => [],
         goToLocation: vi.fn(),
         openRecentlyViewed: vi.fn(),
-        sidebarCollapsed: false,
-        expandSidebar: vi.fn(),
+        sidebarCollapsed,
+        expandSidebar,
         openSearch: vi.fn(),
       }}
       searchOpen={false}
@@ -222,8 +227,21 @@ function fixture({
     switchWorkspace,
     dismissDialogs,
     onShowShortcuts,
+    expandSidebar,
   };
 }
+
+it("expands a collapsed sidebar when there is no workspace", () => {
+  const { expandSidebar } = fixture({ tasks: [], hasWorkspace: false, sidebarCollapsed: true });
+  fireEvent.click(screen.getByLabelText("Expand sidebar"));
+  expect(expandSidebar).toHaveBeenCalledOnce();
+});
+
+it("hides the expand button without a workspace while the sidebar is visible", () => {
+  fixture({ tasks: [], hasWorkspace: false });
+  expect(screen.getByText("Select a workspace or add one to get started")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Expand sidebar")).not.toBeInTheDocument();
+});
 
 it("routes pin toggles and only allows pinned tasks to be dragged", async () => {
   const { onTaskPinned } = fixture();

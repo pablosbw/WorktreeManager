@@ -139,9 +139,18 @@ export function documentSummary(text: string): DocumentSummary {
   };
 }
 
-export const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+const lastSeparator = (path: string) =>
+  isWindowsDrivePath(path) || path.startsWith("\\\\")
+    ? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+    : path.lastIndexOf("/");
 
-export const directoryOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
+export const fileName = (path: string) => path.slice(lastSeparator(path) + 1);
+
+export function directoryOf(path: string) {
+  const directory = path.slice(0, lastSeparator(path));
+  // "C:" alone means the current directory of that drive, not its root.
+  return /^[A-Za-z]:$/.test(directory) ? directory + "\\" : directory || "/";
+}
 
 export function relativeTo(path: string, folders: string[]) {
   if (isWindowsDrivePath(path)) {

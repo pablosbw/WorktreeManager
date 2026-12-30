@@ -98,6 +98,26 @@ describe("AddWorkspaceModal name suggestion", () => {
   });
 });
 
+describe("AddWorkspaceModal saving", () => {
+  it("adds the workspace once when clicked twice and can retry after a failure", async () => {
+    const onAdd = await renderModal();
+    await addRepo("/Users/me/code/payments-api");
+    let fail = () => {};
+    onAdd.mockImplementationOnce(
+      () => new Promise((_, reject) => (fail = () => reject(new Error("Not a Git repository"))))
+    );
+
+    submit();
+    submit();
+    expect(onAdd).toHaveBeenCalledTimes(1);
+
+    await act(async () => fail());
+    expect(screen.getByText("Not a Git repository")).toBeInTheDocument();
+    await act(async () => submit());
+    expect(onAdd).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("AddWorkspaceModal duplicate repos", () => {
   it("warns and does not add a repo that is already in the workspace", async () => {
     const onAdd = await renderModal();

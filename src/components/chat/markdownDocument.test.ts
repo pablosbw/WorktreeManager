@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  directoryOf,
   documentSummary,
   fileLinkCopies,
   fileLinkLabel,
+  fileName,
   fileReference,
   markdownPath,
   markdownReferences,
@@ -117,6 +119,21 @@ describe("documentSummary", () => {
 
   it("has no title when the document has no heading", () => {
     expect(documentSummary("Just text")).toEqual({ title: null, lines: ["Just text"] });
+  });
+});
+
+describe("fileName and directoryOf", () => {
+  it.each([
+    ["/repo/docs/a.md", "a.md", "/repo/docs"],
+    ["/a.md", "a.md", "/"],
+    ["/repo/odd\\name.md", "odd\\name.md", "/repo"],
+    ["C:\\repo\\docs\\a.md", "a.md", "C:\\repo\\docs"],
+    ["C:\\repo/docs/a.md", "a.md", "C:\\repo/docs"],
+    ["C:\\a.md", "a.md", "C:\\"],
+    ["\\\\server\\share\\docs\\a.md", "a.md", "\\\\server\\share\\docs"],
+  ])("splits %s", (path, name, directory) => {
+    expect(fileName(path)).toBe(name);
+    expect(directoryOf(path)).toBe(directory);
   });
 });
 

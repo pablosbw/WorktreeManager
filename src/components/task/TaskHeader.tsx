@@ -1,14 +1,8 @@
 import { useShortcutLabels } from "../../shortcuts/runtime";
 import { MouseEvent, ReactNode, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import {
-  BranchIcon,
-  ChevronLeftIcon,
-  CloseIcon,
-  SidebarIcon,
-  SpinnerIcon,
-  TokenUsageIcon,
-} from "../ui/Icons";
+import { BranchIcon, ChevronLeftIcon, CloseIcon, SpinnerIcon, TokenUsageIcon } from "../ui/Icons";
+import { SidebarToggleButton } from "../ui/SidebarToggleButton";
 import { GitStatus, IssueLinearInfo, Task } from "../../types";
 import { SessionStatus } from "../../hooks/useTerminalSession";
 import { taskTransitionName } from "../../services/taskTransition";
@@ -92,14 +86,7 @@ export function TaskHeader({
       >
         {sidebarCollapsed && (
           <>
-            <button
-              type="button"
-              onClick={onExpandSidebar}
-              className="w-6 h-6 flex items-center justify-center flex-shrink-0 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover transition-colors cursor-pointer"
-              title={`Expand sidebar (${label("app.sidebar")})`}
-            >
-              <SidebarIcon size={14} />
-            </button>
+            <SidebarToggleButton action="Expand" onClick={onExpandSidebar} />
             <span
               role="separator"
               aria-orientation="vertical"

@@ -252,6 +252,7 @@ pub fn run() {
                 commands::chat::resume::chat_resume_scheduled,
                 commands::chat::resume::chat_resume_cancel,
                 lifecycle::set_surface_turn_in_progress,
+                lifecycle::set_task_setups_in_progress,
                 commands::code_server::vscode_probe,
                 commands::code_server::vscode_install,
                 commands::code_server::vscode_install_status,

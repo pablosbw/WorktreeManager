@@ -23,7 +23,7 @@ Everything under [`vault/`](vault/) in this directory, verbatim:
 
 ```text
 <vault>/
-  AGENTS.md            # the vault guide: conventions, frontmatter spec, workflow
+  AGENTS.md            # the vault guide: rules for every session and which skill to read when
   CLAUDE.md            # @AGENTS.md
   agent-setup.md       # snippet for your AI tools' global instructions (see below)
   .gitignore
@@ -36,24 +36,31 @@ Everything under [`vault/`](vault/) in this directory, verbatim:
     archive.sh         # archives finished projects into _archive/
     new-task-note.sh    # resolves or creates a task note
     archive-task-note.sh
-  skills/              # task-log and the wtm-* WorktreeManager skills
+  skills/              # task-log, vault-notes and the wtm-* WorktreeManager skills
 ```
 
 **Scaffolding preserves existing files.** While the vault is enabled, startup repairs a missing vault and registers it with Obsidian. It also installs missing task-note scripts and [skills](#worktreemanager-skills), and appends each missing skill section to the existing `AGENTS.md` once, preserving custom instructions. These support files are repaired if missing; other individually deleted files stay deleted. Existing support files are not overwritten, except an unedited copy of an earlier published version, which is updated along with its unedited `AGENTS.md` section.
 
 New tasks use `task-logs/<task-id>/<note>.md`; deleting them moves the whole folder to `task-logs/_archive/<task-id>/`. Task IDs distinguish separate creations of the same branch. Older tasks keep their flat paths and are always archived too; their historical name collisions are not migrated automatically.
 
-Two layers, one system: **projects** span tickets and repos; a **task log** is one branch. A task log links up to its project note via `related:`, and anything that outlives the branch belongs in the project. The guide's "Task logs" section in `AGENTS.md` carries the full rules.
+Two layers, one system: **projects** span tickets and repos; a **task log** is one branch. A task log links up to its project note via `related:`, and anything that outlives the branch belongs in the project. The [`task-log`](skills/task-log/SKILL.md) and [`vault-notes`](skills/vault-notes/SKILL.md) skills carry the full rules.
 
 ## Wiring up your agents
 
-The vault only pays off if agents write to it and read it back. `<vault>/agent-setup.md` is a short router snippet for your AI tools' **global** instructions — it tells every session where the vault is, when to write a task log, and when to open a project.
+The vault only pays off if agents write to it and read it back. `<vault>/agent-setup.md` is a short router snippet for your AI tools' **global** instructions — it tells every session where the vault is and to follow its `AGENTS.md`.
 
 **Codex and Claude Code are configured automatically when you enable the vault.** WorktreeManager adds a delimited block to each agent's global instructions, resolving its configuration directory through the same shell profiles as its launchers. For Codex this is `CODEX_HOME` (default `~/.codex`), using a non-empty `AGENTS.override.md` before `AGENTS.md`. For Claude Code this is `CLAUDE.md` under `CLAUDE_CONFIG_DIR` (default `~/.claude`); its block imports the vault's setup and guide with absolute paths, escaping spaces. Personal instructions, including manually added imports, are preserved. Repeating setup updates only the app's blocks. Start new agent sessions to load them. Re-enabling keeps the existing vault path.
 
 For an already-enabled vault, use **Obsidian vault → Repair agent setup** to configure both agents, or the individual repair actions in **Dependencies**. Dependencies reports each agent separately, including missing or outdated instructions and inaccessible vault guides. Repair recreates missing scaffold files without overwriting existing vault content. If one agent's setup fails, the other is still attempted and the vault remains enabled; the error identifies the agent that needs a retry. Disabling removes only the app's blocks from both Codex instruction files and Claude Code's global file, while preserving personal instructions and all vault files. Failed cleanup can be retried from vault settings.
 
-For standalone installations without WorktreeManager, or other AI tools, use the snippet's installation instructions.
+Without WorktreeManager, or for other AI tools, make the tool load `<vault>/agent-setup.md` (or its contents) globally, once, replacing `<vault>` with the vault's absolute path:
+
+| Tool        | How                                                                                                                                                                                            |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | Add `@<vault>/agent-setup.md` and `@<vault>/AGENTS.md` to `CLAUDE.md` under `CLAUDE_CONFIG_DIR` (default `~/.claude`). Escape spaces in import paths with a backslash; do not quote the paths. |
+| Codex       | Paste this snippet into the active global instruction file in `CODEX_HOME` (default `~/.codex`): non-empty `AGENTS.override.md`, otherwise `AGENTS.md`.                                        |
+| Cursor      | Paste into a global rule (Settings → Rules)                                                                                                                                                    |
+| Other       | Any tool that supports global/user instructions: paste this file's contents there                                                                                                              |
 
 This is plain Markdown, so it works with any agent that supports global instructions — nothing here is Claude-specific.
 
@@ -69,6 +76,7 @@ This is plain Markdown, so it works with any agent that supports global instruct
 | [`wtm-split-work`](skills/wtm-split-work/SKILL.md) | One sub-issue and one task per PR, each continued in its own chat. |
 | [`wtm-vault-project`](skills/wtm-vault-project/SKILL.md) | Projects for work that spans issues or repositories. |
 | [`task-log`](skills/task-log/SKILL.md) | Distilled decisions and learnings per task. |
+| [`vault-notes`](skills/vault-notes/SKILL.md) | Conventions for every other note: names, frontmatter, links and diagrams. |
 | [`wtm-finish-task`](skills/wtm-finish-task/SKILL.md) | After merge: keep what matters, then delete the task. |
 | [`wtm-repo-setup`](skills/wtm-repo-setup/SKILL.md) | Workspaces, `.worktreemanager.toml` and `.worktreeinclude`. |
 | [`wtm-automation`](skills/wtm-automation/SKILL.md) | Create, edit, validate and test automations, with a condensed spec reference and templates for frequent loops. |

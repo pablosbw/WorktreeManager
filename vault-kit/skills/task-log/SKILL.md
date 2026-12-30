@@ -9,6 +9,8 @@ Append what this session established to the task log note for the current worktr
 
 ## 1. Resolve the note
 
+If the first message of the conversation gives the task log path, open it and check that its `worktrees[].path` lists the current worktree. If it does, go to step 2; otherwise resolve it as follows.
+
 ```bash
 git rev-parse --abbrev-ref HEAD     # the branch
 git rev-parse --show-toplevel       # the worktree path

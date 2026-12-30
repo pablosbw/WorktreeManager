@@ -1,8 +1,9 @@
 //! Closing the main window hides it while an agent turn is in progress, so the turn can finish;
 //! the Dock or `wtm` reopens it. Once the last turn ends with the window still hidden, the app
 //! quits the normal way, and quitting records live chats as interrupted before ending sessions.
+//! Windows has no Dock to reopen a hidden window from, so closing asks for confirmation there.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde_json::Value;
 use tauri::{AppHandle, CloseRequestApi, Listener, Manager, RunEvent, Runtime, State, WindowEvent};
@@ -15,11 +16,13 @@ const KEEP_RUNNING_KEY: &str = "keepRunningInBackground";
 const MAIN_WINDOW: &str = "main";
 
 /// Whether the main window is hidden by a close, and whether an embedded surface other than a
-/// chat (whose turns the chat registry knows) reports an agent turn in progress.
+/// chat (whose turns the chat registry knows) reports an agent turn in progress. Tasks being set
+/// up only matter to the Windows close confirmation.
 #[derive(Default)]
 pub struct Background {
     hidden: AtomicBool,
     surface_turn: AtomicBool,
+    task_setups: AtomicUsize,
 }
 
 fn keep_running_enabled(stored: Option<Value>) -> bool {
@@ -45,7 +48,60 @@ fn should_hide_on_close<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool {
     label == MAIN_WINDOW && keeps_running(app)
 }
 
+/// What closing the app would interrupt, or `None` when nothing is in progress.
+#[cfg(any(windows, test))]
+fn interruptions<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    let agent = turn_in_progress(app)
+        .then(|| "• An agent is still working. You can resume its chat later.".to_string());
+    let setups = match app.state::<Background>().task_setups.load(Ordering::SeqCst) {
+        0 => None,
+        1 => Some("• A task is still being set up. It may be left incomplete.".to_string()),
+        count => Some(format!(
+            "• {count} tasks are still being set up. They may be left incomplete."
+        )),
+    };
+    let items: Vec<_> = agent.into_iter().chain(setups).collect();
+    (!items.is_empty()).then(|| {
+        format!(
+            "Closing the app will interrupt this work:\n\n{}",
+            items.join("\n")
+        )
+    })
+}
+
+/// Closing for good destroys the window, which quits through `RunEvent::Exit`.
+#[cfg(windows)]
+fn confirm_close<R: Runtime>(app: &AppHandle<R>, message: String) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+    let Some(window) = app.get_window(MAIN_WINDOW) else {
+        return;
+    };
+    app.dialog()
+        .message(message)
+        .title("Close WorktreeManager?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Close anyway".into(),
+            "Keep working".into(),
+        ))
+        .parent(&window)
+        .show(move |confirmed| {
+            if confirmed {
+                let _ = window.destroy();
+            }
+        });
+}
+
 fn hide_on_close<R: Runtime>(app: &AppHandle<R>, label: &str, api: &CloseRequestApi) {
+    #[cfg(windows)]
+    if label == MAIN_WINDOW {
+        if let Some(message) = interruptions(app) {
+            api.prevent_close();
+            confirm_close(app, message);
+        }
+        return;
+    }
     if should_hide_on_close(app, label) {
         api.prevent_close();
         app.state::<Background>()
@@ -83,6 +139,11 @@ pub fn set_surface_turn_in_progress<R: Runtime>(
 ) {
     background.surface_turn.store(in_progress, Ordering::SeqCst);
     quit_if_settled(&app);
+}
+
+#[tauri::command]
+pub fn set_task_setups_in_progress(background: State<'_, Background>, count: usize) {
+    background.task_setups.store(count, Ordering::SeqCst);
 }
 
 #[cfg(target_os = "macos")]
@@ -247,6 +308,22 @@ mod tests {
         set_surface_turn_in_progress(handle.clone(), app.state(), true);
         assert!(should_hide_on_close(handle, MAIN_WINDOW));
         app.state::<chat::ChatRegistry>().shutdown_all();
+    }
+
+    #[test]
+    fn names_what_closing_would_interrupt() {
+        let app = app("interruptions");
+        let handle = app.handle();
+        assert_eq!(interruptions(handle), None);
+        set_task_setups_in_progress(app.state(), 1);
+        let setup = interruptions(handle).unwrap();
+        assert!(setup.contains("A task is still being set up"));
+        assert!(!setup.contains("agent"));
+        set_task_setups_in_progress(app.state(), 2);
+        set_surface_turn_in_progress(handle.clone(), app.state(), true);
+        let both = interruptions(handle).unwrap();
+        assert!(both.contains("An agent is still working"));
+        assert!(both.contains("2 tasks are still being set up"));
     }
 
     #[test]

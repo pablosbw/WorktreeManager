@@ -98,6 +98,11 @@ const VAULT_FILES: &[VaultFile] = &[
 
 const SUPPORT_FILES: &[VaultFile] = &[
     VaultFile {
+        rel_path: "skills/vault-notes/SKILL.md",
+        contents: include_str!("../../../vault-kit/skills/vault-notes/SKILL.md"),
+        executable: false,
+    },
+    VaultFile {
         rel_path: "skills/task-log/SKILL.md",
         contents: include_str!("../../../vault-kit/skills/task-log/SKILL.md"),
         executable: false,
@@ -250,7 +255,8 @@ fn released_entry(rel_path: &str, contents: &str) -> String {
 }
 
 fn is_released_version(released: &str, rel_path: &str, contents: &str) -> bool {
-    let entry = released_entry(rel_path, contents);
+    // Windows builds install these files with CRLF line endings; the hashes are of LF text.
+    let entry = released_entry(rel_path, &contents.replace("\r\n", "\n"));
     released.lines().any(|line| line == entry)
 }
 
@@ -571,12 +577,7 @@ mod tests {
         for file in VAULT_FILES {
             let path = root.join(file.rel_path);
             assert!(path.is_file(), "missing file {}", file.rel_path);
-            let expected = if file.rel_path == "AGENTS.md" {
-                format!("{}{TASK_NOTE_GUIDE}{WTM_SKILLS_GUIDE}", file.contents)
-            } else {
-                file.contents.to_string()
-            };
-            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+            assert_eq!(fs::read_to_string(&path).unwrap(), file.contents);
         }
         assert!(
             !root.join("_archive").exists(),
@@ -919,6 +920,18 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_updates_an_unedited_support_file_saved_with_crlf() {
+        let installed = OLD_REFERENCE.replace('\n', "\r\n");
+        let (root, reference) = installed_reference("support-file-crlf", &installed);
+        let file = support_file("skills/wtm-automation/reference.md");
+
+        update_unedited_support_file(&reference, file, &released_old_reference()).unwrap();
+
+        assert_eq!(fs::read_to_string(reference).unwrap(), file.contents);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn upgrade_keeps_an_edited_support_file() {
         let edited = format!("{OLD_REFERENCE}Prefer tables.\n");
         let (root, reference) = installed_reference("support-file-edited", &edited);
@@ -980,18 +993,18 @@ mod tests {
     }
 
     #[test]
-    fn upgrade_updates_the_unedited_html_preview_row_of_a_scaffolded_guide() {
+    fn upgrade_updates_the_unedited_html_preview_row_of_an_older_guide() {
         let root = temp_dir("html-preview-row-unedited");
         let agents = root.join("AGENTS.md");
-        scaffold_vault_at(&root).unwrap();
-        let current = fs::read_to_string(&agents).unwrap();
-        let scaffolded = current.replace(HTML_PREVIEW_SKILL_ROW, SUPERSEDED_GUIDE_TEXT[1].previous);
-        assert_ne!(scaffolded, current);
-        fs::write(&agents, scaffolded).unwrap();
+        let guide = |row: &str| format!("Older guide{TASK_NOTE_GUIDE}{WTM_SKILLS_GUIDE}{row}\n");
+        fs::write(&agents, guide(SUPERSEDED_GUIDE_TEXT[1].previous)).unwrap();
 
         ensure_task_note_support(&root).unwrap();
 
-        assert_eq!(fs::read_to_string(agents).unwrap(), current);
+        assert_eq!(
+            fs::read_to_string(agents).unwrap(),
+            guide(HTML_PREVIEW_SKILL_ROW)
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

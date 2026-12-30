@@ -36,7 +36,7 @@ pub fn read(
     let found = resolve_file(folders, base, path, home)?;
     let unreadable = |e: std::io::Error| format!("Cannot read {path}: {e}");
     let size = fs::metadata(&found).map_err(unreadable)?.len() as usize;
-    let found_path = found.to_string_lossy().to_string();
+    let found_path = dunce::simplified(&found).to_string_lossy().to_string();
     if size > size_limit(&found_path) {
         return Err(format!("File is too large to preview: {path}"));
     }
@@ -59,7 +59,7 @@ pub fn write(path: &str, original: &str, text: &str) -> Result<PreviewFile, Stri
     UserFile::new(&found)
         .unchanged_from(original)
         .replace(text)?;
-    let found_path = found.to_string_lossy().to_string();
+    let found_path = dunce::simplified(&found).to_string_lossy().to_string();
     Ok(PreviewFile {
         content: content(&found_path, text.as_bytes().to_vec()),
         path: found_path,
