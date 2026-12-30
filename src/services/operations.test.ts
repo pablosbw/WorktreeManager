@@ -11,7 +11,13 @@ import { restorePinnedPlace, restoreTaskPin } from "./taskPins";
 import { compareTaskPins, normalizeTasks } from "../utils";
 import { taskNoteFileName } from "./notes";
 import { closeTaskSessions } from "./taskSessions";
-import { clearTaskSetup, DetectedStep, dismissTaskSetup, getTaskSetup } from "./taskSetup";
+import {
+  clearTaskSetup,
+  countTaskSetups,
+  DetectedStep,
+  dismissTaskSetup,
+  getTaskSetup,
+} from "./taskSetup";
 import { ResolvedScripts, resetScriptApprovalsCache } from "./repoScripts";
 import { loadScriptApprovals, persist } from "./store";
 import { MemoryWorktreeLifecycle } from "./memoryWorktreeLifecycle";
@@ -375,6 +381,7 @@ describe("shared operations", () => {
     await vi.waitFor(() => expect(lifecycle.targets("addWorktree")).toHaveLength(2));
     expect(finished).toBe(false);
     expect(operations.getState().tasks).toEqual([]);
+    expect(countTaskSetups()).toBe(1);
     releaseWeb();
     expect(await creating).toMatchObject({
       code: "create_failed",
@@ -384,6 +391,7 @@ describe("shared operations", () => {
       },
     });
     expect([...lifecycle.worktrees.keys()]).toEqual([webPath]);
+    expect(countTaskSetups()).toBe(0);
   });
 
   it("opens after basic preparation, runs repo setups concurrently and releases the mutation queue", async () => {

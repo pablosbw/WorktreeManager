@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { IS_WINDOWS } from "../../platform";
 import { openEditorForWorktree } from "../../services/openEditor";
 import { AutomationEntry, DefinitionIssue } from "../../services/automations";
 import { EDITOR_APPS, EditorApp } from "../../types";
 import { Button } from "../ui/Button";
 import { AutomationMigration } from "./AutomationMigration";
+
+const FILE_MANAGER = IS_WINDOWS ? "File Explorer" : "Finder";
 
 /** Editors that run outside the app and accept a single file. */
 const FILE_EDITORS: EditorApp[] = ["cursor", "zed"];
@@ -30,7 +33,9 @@ export function AutomationDefinition({ entry, editorApp, onChanged }: Automation
   };
   const reveal = () => {
     setError(null);
-    revealItemInDir(entry.path).catch(() => setError("Could not reveal the file in Finder"));
+    revealItemInDir(entry.path).catch(() =>
+      setError(`Could not reveal the file in ${FILE_MANAGER}`)
+    );
   };
 
   return (
@@ -43,7 +48,7 @@ export function AutomationDefinition({ entry, editorApp, onChanged }: Automation
           </Button>
         )}
         <Button variant="secondary" className="h-8 text-xs" onClick={reveal}>
-          Reveal in Finder
+          Reveal in {FILE_MANAGER}
         </Button>
       </div>
       {error && <p className="text-sm text-danger break-words select-text">{error}</p>}

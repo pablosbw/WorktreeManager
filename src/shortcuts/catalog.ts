@@ -29,8 +29,13 @@ export interface Binding {
 const app: ShortcutContext[] = ["list", "task", "chat"];
 const everywhere: ShortcutContext[] = [...app, "palette", "modal"];
 export const shortcut = (key: string, ...modifiers: Modifier[]): Shortcut => ({ key, modifiers });
+/** On Windows Meta is the Windows key, which the system keeps for itself: Ctrl takes its place. */
+const onPlatform = (value: Shortcut): Shortcut =>
+  IS_WINDOWS
+    ? { ...value, modifiers: value.modifiers.map((m) => (m === "meta" ? "ctrl" : m)) }
+    : value;
 const primary = (key: string, ...rest: Modifier[]) => [
-  shortcut(key, "meta", ...rest),
+  ...(IS_WINDOWS ? [] : [shortcut(key, "meta", ...rest)]),
   shortcut(key, "ctrl", ...rest),
 ];
 function binding(
@@ -41,6 +46,7 @@ function binding(
   defaults: Shortcut[],
   options: Partial<Binding> = {}
 ): Binding {
+  defaults = defaults.map(onPlatform);
   return { id, command: id, label, category, contexts, defaults, editable: true, ...options };
 }
 const reference = (
@@ -50,6 +56,8 @@ const reference = (
   defaults: Shortcut[],
   options: Partial<Binding> = {}
 ) => binding(id, label, "Navigation", contexts, defaults, { editable: false, ...options });
+/** Items of the macOS app menu, which Windows does not have. */
+const MACOS_MENU = /^system\.(quit|hide|minimize|fullscreen)$/;
 export const bindings: Binding[] = [
   binding("app.workspace.add", "Add workspace", "Application", app, [shortcut("p")]),
   binding("app.reload", "Reload application", "Application", app, primary("r", "shift")),
@@ -352,7 +360,7 @@ export const bindings: Binding[] = [
     [shortcut("Enter"), shortcut(" ")],
     { inText: true }
   ),
-];
+].filter((entry) => !IS_WINDOWS || !MACOS_MENU.test(entry.id));
 export const bindingById = new Map(bindings.map((entry) => [entry.id, entry]));
 function isBareNumber(value: Shortcut): boolean {
   return /^[0-9]$/.test(value.key) && !value.modifiers.some((modifier) => modifier !== "shift");
@@ -361,6 +369,7 @@ export function effectiveBindings(entry: Binding, overrides: ShortcutOverrides):
   if (!entry.editable) return entry.defaults;
   return (overrides[entry.id] ?? entry.defaults).filter((value) => !isBareNumber(value));
 }
+const MODIFIERS = IS_WINDOWS ? "Ctrl or Alt" : "Cmd, Ctrl or Option";
 const modifierOrder: Modifier[] = ["ctrl", "alt", "shift", "meta"];
 function canonical(value: Shortcut): Shortcut {
   return {
@@ -392,7 +401,10 @@ export function eventShortcut(
 }
 export function matches(event: KeyboardEvent, value: Shortcut): boolean {
   const actual = eventShortcut(event);
-  if (actual.key !== canonical(value).key) return false;
+  // Windows reports Ctrl+Shift+1 as "!", or another symbol depending on the layout.
+  const shiftedDigit =
+    IS_WINDOWS && value.modifiers.includes("shift") && event.code === `Digit${value.key}`;
+  if (actual.key !== canonical(value).key && !shiftedDigit) return false;
   return modifierOrder.every(
     (m) =>
       (m === "shift" && isSymbol(value.key) && !value.modifiers.includes(m)) ||
@@ -400,9 +412,11 @@ export function matches(event: KeyboardEvent, value: Shortcut): boolean {
   );
 }
 export function formatShortcut(value: Shortcut): string {
-  const symbols = { ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" };
+  const symbols = IS_WINDOWS
+    ? { ctrl: "Ctrl+", alt: "Alt+", shift: "Shift+", meta: "Win+" }
+    : { ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" };
   const keys: Record<string, string> = {
-    Enter: "↵",
+    Enter: IS_WINDOWS ? "Enter" : "↵",
     Escape: "Esc",
     ArrowUp: "↑",
     ArrowDown: "↓",
@@ -501,13 +515,13 @@ export function updateBinding(
   const normalized = normalizeOverrides({ [id]: values ?? entry.defaults })[id];
   if (!normalized) throw new Error("Use modifiers and a single key.");
   if (normalized.some(isBareNumber))
-    throw new Error("Numbers without Cmd, Ctrl or Option are reserved for typing and navigation.");
+    throw new Error(`Numbers without ${MODIFIERS} are reserved for typing and navigation.`);
   if (
     entry.inText &&
     !entry.bareInPalette &&
     normalized.some((v) => !v.modifiers.some((m) => m !== "shift"))
   )
-    throw new Error("This action needs Cmd, Ctrl or Option so it does not interrupt typing.");
+    throw new Error(`This action needs ${MODIFIERS} so it does not interrupt typing.`);
   if (entry.native && normalized.some((v) => !nativeKeySupported(v.key)))
     throw new Error("This key cannot be used by the native menu. Choose another combination.");
   const collisions = conflicts(entry, normalized, overrides);

@@ -83,6 +83,28 @@ let preparing: ReadonlySet<string> = new Set();
 /** Tasks whose setup is running; the same set until one starts or finishes. */
 export const getPreparingTasks = () => preparing;
 
+let creating = 0;
+
+/** Counts a task whose worktrees are being created, before it has a setup state. */
+export function beginTaskCreation() {
+  creating += 1;
+  notifyTaskSetup();
+}
+
+export function endTaskCreation() {
+  creating -= 1;
+  notifyTaskSetup();
+}
+
+const tearingDown = (state: TaskSetupState) =>
+  state.repos.some((repo) =>
+    repo.steps.some((step) => step.stage === "teardown" && step.status === "running")
+  );
+
+/** Tasks being created or set up, which closing the app would leave incomplete. */
+export const countTaskSetups = () =>
+  creating + [...states.values()].filter((state) => state.active && !tearingDown(state)).length;
+
 function notifyTaskSetup() {
   const active = [...states].filter(([, state]) => state.active).map(([taskId]) => taskId);
   if (active.length !== preparing.size || active.some((taskId) => !preparing.has(taskId)))

@@ -269,10 +269,13 @@ export function SettingsModal(props: SettingsModalProps) {
                       alerts={props.alerts}
                       onAlertsChange={props.onAlertsChange}
                     />
-                    <BackgroundSetting
-                      keepRunning={props.keepRunningInBackground}
-                      onChange={props.onKeepRunningInBackgroundChange}
-                    />
+                    {/* Windows asks before closing instead: it cannot reopen a hidden window. */}
+                    {!IS_WINDOWS && (
+                      <BackgroundSetting
+                        keepRunning={props.keepRunningInBackground}
+                        onChange={props.onKeepRunningInBackgroundChange}
+                      />
+                    )}
                     <IdleCompactionSetting
                       compact={props.compactIdleChats}
                       onChange={props.onCompactIdleChatsChange}

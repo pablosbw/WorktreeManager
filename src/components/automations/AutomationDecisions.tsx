@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { IS_WINDOWS } from "../../platform";
 import {
   AutomationSummary,
   decideForAutomation,
@@ -103,7 +104,7 @@ export function AutomationDecisions({ summary, onChanged }: AutomationDecisionsP
           className="h-7 px-3 text-xs"
           loading={busy === "add"}
           disabled={!text || busy !== null}
-          title="Cmd+Enter"
+          title={IS_WINDOWS ? "Ctrl+Enter" : "Cmd+Enter"}
           onClick={add}
         >
           Record decision
