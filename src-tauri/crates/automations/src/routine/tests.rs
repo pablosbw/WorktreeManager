@@ -903,6 +903,28 @@ fn a_clean_context_reviewer_sends_its_findings_back_to_the_implementation() {
 }
 
 #[test]
+fn a_new_conversation_gets_the_findings_that_led_to_it_once() {
+    let finding =
+        json!([{ "title": "Missing test", "detail": "Cover it", "path": "a.rb", "line": 3 }]);
+    let sessions = FakeSessions::ending([
+        replied("Done"),
+        verdict_reply("reject", finding),
+        replied("Fixed"),
+        verdict_reply("pass", json!([])),
+    ]);
+    let definition = REVIEWED.replace("agent: {}", "agent: { fresh_session: true }");
+    let harness = Harness::routine(&definition, sessions);
+
+    harness.run();
+
+    let repair = &harness.prompts()[2];
+    assert!(repair.contains("The outputs and receipts of previous steps is inside"));
+    assert!(repair.contains(r#""reply":"Done""#));
+    assert!(repair.contains("The findings that led here is inside"));
+    assert_eq!(repair.matches("Missing test").count(), 1);
+}
+
+#[test]
 fn a_noop_verdict_completes_the_run_with_nothing_to_report() {
     let harness = Harness::routine(
         "steps:\n  - id: triage\n    agent: { result: verdict }\n",
