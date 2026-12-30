@@ -78,10 +78,13 @@ fn resolved(path: &Path) -> PathBuf {
 
 fn agent_home(agent: VaultAgent) -> Result<PathBuf, String> {
     // Match the profile environment used by external and embedded launchers.
-    // NUL framing separates the path from what login files print.
+    // NUL framing separates the path from what login files print. Git Bash on Windows reports
+    // POSIX paths (`/c/Users/...`), so `cygpath` converts them to native ones where it exists.
     let (variable, default_dir) = agent.home_variable();
     let output = LoginShell::script(&format!(
-        "printf '\\0%s\\0' \"${{{variable}:-$HOME/{default_dir}}}\""
+        "home=\"${{{variable}:-$HOME/{default_dir}}}\"\n\
+         ! command -v cygpath >/dev/null 2>&1 || home=$(cygpath -w -- \"$home\")\n\
+         printf '\\0%s\\0' \"$home\""
     ))
     .output()
     .map_err(|e| format!("Resolve {} home: {e}", agent.label()))?;
@@ -145,14 +148,18 @@ fn block_range(contents: &str) -> Result<Option<std::ops::Range<usize>>, String>
         ([(start, _)], [(end, _)]) if start < end => {
             // Only whole-line delimiters are ours to edit.
             let finish = end + END.len();
-            if (*start > 0 && !contents[..*start].ends_with('\n'))
-                || !contents[finish..].starts_with('\n')
-            {
-                return Err(
+            // Windows editors may have saved the file with CRLF line endings.
+            let line_end = ["\n", "\r\n"]
+                .into_iter()
+                .find(|line_end| contents[finish..].starts_with(line_end));
+            match line_end {
+                Some(line_end) if *start == 0 || contents[..*start].ends_with('\n') => {
+                    Ok(Some(*start..finish + line_end.len()))
+                }
+                _ => Err(
                     "Malformed WorktreeManager vault block; repair its delimiters manually".into(),
-                );
+                ),
             }
-            Ok(Some(*start..finish + 1))
         }
         _ => Err(
             "Malformed or duplicate WorktreeManager vault blocks; repair their delimiters manually"
@@ -169,6 +176,9 @@ fn block(agent: VaultAgent, vault: &Path) -> Result<String, String> {
         VaultAgent::Codex => format!("At the start of every session, before substantive work, read {setup} and {guide}, even when working outside the vault. Follow their project and task-log workflow. Resolve all vault-relative paths against the directory containing these files."),
         VaultAgent::Claude => {
             let path = vault.to_string_lossy();
+            // Imports treat `\` as an escape; Windows paths work with `/` separators.
+            #[cfg(windows)]
+            let path = path.replace('\\', "/");
             if path.contains(['\n', '\r', '\t', '\\', '\"', '`']) {
                 return Err("The vault path contains characters unsupported by Claude Code imports".into());
             }
@@ -309,7 +319,8 @@ fn probe_with(
         }
     }
     let (status, detail) = if let Some(range) = range {
-        if contents[range] != block(block_style(agent, profile, &active), vault)? {
+        let installed = contents[range].replace("\r\n", "\n");
+        if installed != block(block_style(agent, profile, &active), vault)? {
             (
                 "broken",
                 "Vault instructions are outdated or point to another vault".into(),
@@ -401,6 +412,9 @@ fn vault_markers(vault: &Path, user_home: &Path) -> Vec<String> {
         markers.push(format!("~/{relative}"));
         markers.push(format!("$HOME/{relative}"));
     }
+    // Imports written by hand need `/` separators.
+    #[cfg(windows)]
+    markers.extend(markers.clone().into_iter().map(|m| m.replace('\\', "/")));
     markers
 }
 
@@ -632,6 +646,32 @@ mod tests {
         sync_with(VaultAgent::Claude, &f.profile(), None).unwrap();
         assert_eq!(fs::read_to_string(&instructions).unwrap(), personal);
         assert_eq!(fs::read(new_vault.join("AGENTS.md")).unwrap(), guide);
+    }
+
+    #[test]
+    fn a_block_saved_with_crlf_line_endings_is_recognized_updated_and_removed() {
+        let f = Fixture::new();
+        let instructions = f.home.join("CLAUDE.md");
+        let as_crlf = || {
+            let installed = fs::read_to_string(&instructions).unwrap();
+            fs::write(&instructions, installed.replace('\n', "\r\n")).unwrap();
+        };
+        fs::write(&instructions, "Personal rules\n").unwrap();
+        sync_with(VaultAgent::Claude, &f.profile(), Some(&f.vault)).unwrap();
+        as_crlf();
+        let probe = || probe_with(VaultAgent::Claude, &f.profile(), &f.vault).unwrap();
+        assert_eq!(probe().status, "ok");
+
+        sync_with(VaultAgent::Claude, &f.profile(), Some(&f.vault)).unwrap();
+        assert_eq!(probe().status, "ok");
+        let updated = fs::read_to_string(&instructions).unwrap();
+        assert_eq!(updated.matches(START).count(), 1);
+
+        sync_with(VaultAgent::Claude, &f.profile(), None).unwrap();
+        assert_eq!(
+            fs::read_to_string(&instructions).unwrap(),
+            "Personal rules\r\n"
+        );
     }
 
     #[test]
