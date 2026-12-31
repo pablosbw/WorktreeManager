@@ -30,6 +30,7 @@ interface TaskHeaderProps {
   usageReader?: TokenUsageReader;
   /** Present while a setup of the task waits for review. */
   onReviewSetup?: () => void;
+  startButtons?: ReactNode;
 }
 
 const statusLabel: Record<SessionStatus["kind"], { text: string; dot: string }> = {
@@ -62,6 +63,7 @@ export function TaskHeader({
   onRenameError,
   usageReader,
   onReviewSetup,
+  startButtons,
 }: TaskHeaderProps) {
   const [linkError, setLinkError] = useState<string | null>(null);
   const issueUrl = task.linearIssueIdentifier
@@ -179,6 +181,7 @@ export function TaskHeader({
               Review setup
             </button>
           )}
+          {startButtons}
           {usageReader && (
             <button
               type="button"

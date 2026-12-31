@@ -42,10 +42,12 @@ export interface WorktreeLifecycle {
     onStep: (step: DetectedStep) => void
   ): Promise<DetectedStep[]>;
   /** Exit code of a repository script; null when it was stopped. */
-  runScript(run: TaskScriptRun): Promise<number | null>;
+  runScript(run: TaskScriptRun, onStarted?: () => void): Promise<number | null>;
   removeWorktree(member: TaskMember, force: boolean): Promise<void>;
   recordTokenUsage(task: Task): Promise<unknown>;
   removeTaskWorkspace(task: Task): Promise<void>;
+  /** Removes what the app stored for tasks whose sessions are closed. */
+  forgetTaskData(tasks: Task[]): Promise<void>;
   /** Best-effort cleanup after removal; resolves with the cleanup stages that failed. */
   cleanupRemovedTasks(tasks: Task[]): Promise<string[]>;
 }
@@ -100,6 +102,13 @@ export const tauriWorktreeLifecycle: WorktreeLifecycle = {
     invoke("remove_task_workspace", {
       taskId: task.id,
       legacyPath: task.workspaceFilePath ?? null,
+    }),
+  forgetTaskData: (tasks) =>
+    invoke("forget_task_data", {
+      tasks: tasks.map((task) => ({
+        id: task.id,
+        folders: task.members.map((member) => member.path),
+      })),
     }),
   cleanupRemovedTasks: async (tasks) => {
     const failed = await invoke<string[]>("cleanup_removed_worktrees", {

@@ -25,6 +25,7 @@ import {
 import { isAbsolutePath, joinPath } from "../platform";
 import { compareTaskPins, linearIssueUrl } from "../utils";
 import { LinearService, MarkedIssueInput, NewIssueInput } from "./linear";
+import { linearFailureOf } from "./linearFailure";
 import { taskLinearStore } from "./taskLinear";
 import { canAutoShelve } from "./taskShelf";
 import { emitAppEvent, taskAppEvent } from "./automationEvents";
@@ -92,6 +93,18 @@ import {
   scriptEnv,
   scriptSession,
 } from "./repoScripts";
+import {
+  clearRepoStarts,
+  checkoutStartApproved,
+  finishRepoStart,
+  getRepoStart,
+  getRepoStarts,
+  isStartActive,
+  markStartStopping,
+  RepoStartState,
+  RepoStartStatus,
+  updateRepoStart,
+} from "./repoStart";
 import { scriptCancel } from "./terminal";
 import { tauriWorktreeLifecycle, WorktreeLifecycle } from "./worktreeLifecycle";
 
@@ -159,7 +172,7 @@ export interface CreateTaskInput {
     projectId?: string;
     projectName?: string;
   };
-  /** Moves the linked issue to In Progress once the task exists. */
+  /** Moves the linked issue to In Progress once the task exists; by default, when the workspace has Linear. */
   startIssue?: boolean;
   /** The automation that creates the task. */
   automationId?: string;
@@ -257,7 +270,7 @@ function repoScriptsResolution(
   );
 }
 
-async function setupScriptTrusted(member: TaskMember, script: PhaseScript, approve: boolean) {
+async function scriptTrusted(member: TaskMember, script: PhaseScript, approve: boolean) {
   if (approve && script.hash) await approveScripts(member.localPath, [script.hash]);
   return isScriptTrusted(member.localPath, script);
 }
@@ -307,6 +320,23 @@ function scriptStatus(code: number | null): SetupStatus {
   return code === 0 ? "completed" : code === null ? "cancelled" : "error";
 }
 
+/** A task repository that declares a start script, or whose config could not be read. */
+interface StartRequest {
+  taskId: string;
+  cancelled?: boolean;
+  registered?: Promise<void>;
+}
+
+export interface RepoStartInfo {
+  variants?: string[];
+  variant?: string;
+  repoId: string;
+  repoName: string;
+  /** Null until it is started. */
+  status: RepoStartStatus | null;
+  message?: string;
+}
+
 export interface OperationWarning {
   stage: string;
   message: string;
@@ -326,6 +356,7 @@ const EMPTY_SCRIPTS: ResolvedScripts = {
   setupHash: null,
   teardown: null,
   teardownHash: null,
+  starts: [],
 };
 
 export function operationError(error: unknown): OperationError {
@@ -345,12 +376,16 @@ function tokenUsageFailure(error: unknown): never {
   throw new OperationError("token_usage_failed", String(error));
 }
 
-/** Linear's own messages say what failed; they never carry the credential. */
+/**
+ * Linear's own messages say what failed; they never carry the credential. The details keep the
+ * kind of failure for the automations.
+ */
 function linearFailure<T>(request: Promise<T>): Promise<T> {
   return request.catch((error: unknown) => {
     throw new OperationError(
       "linear_failed",
-      error instanceof Error ? error.message : "The Linear request failed."
+      error instanceof Error ? error.message : "The Linear request failed.",
+      linearFailureOf(error)
     );
   });
 }
@@ -370,6 +405,8 @@ export class Operations {
   private issueUpdates = new Map<string, Promise<unknown>>();
   /** Repository setups being rerun, by `taskId:repoId`, so a double click cannot start two. */
   private setupReruns = new Set<string>();
+  /** Start scripts being read before they run, by `taskId:repoId`. */
+  private startRequests = new Map<string, StartRequest>();
   readonly getState: () => AppState;
   private publish: (state: AppState) => void;
   private getEditor: () => EditorApp;
@@ -856,7 +893,8 @@ export class Operations {
     }));
     const resolutions = new Map<string, RepoScriptsResolution>();
     const detectedPlans = new Map<string, DetectedSetupPlan | null>();
-    const issueStarted = input.startIssue ? this.startTaskIssue(task, warnings) : undefined;
+    const startsIssue = input.startIssue ?? !!(input.linearIssue && workspace.linearApiKey);
+    const issueStarted = startsIssue ? this.startTaskIssue(task, warnings) : undefined;
     try {
       progress("Copying local configuration…");
       await Promise.all([
@@ -1206,7 +1244,7 @@ export class Operations {
       await this.runDetectedSetup(task, member, warnings, steps, progress, plan);
       return "ran";
     }
-    if (!(await setupScriptTrusted(member, script, approved))) return waitForReview(reviewMessage);
+    if (!(await scriptTrusted(member, script, approved))) return waitForReview(reviewMessage);
     planRepoSetup(task.id, member.repoId, ["script"], script.source);
     progress(`${member.repoName} · ${SETUP_STAGES.script}…`);
     const session = scriptSession("setup", member.repoId);
@@ -1361,8 +1399,157 @@ export class Operations {
     return scriptCancel(taskId, scriptSession("setup", repoId));
   }
 
-  /** The member a setup command names, which it may omit in a task with a single repository. */
-  setupRepoId(taskId: string, repoId?: string): string {
+  /** The task's repositories that can be started, with the state of their start script. */
+  async listRepoStarts(taskId: string): Promise<RepoStartInfo[]> {
+    const { members } = this.liveTask(taskId);
+    const infos = await Promise.all(
+      members.map(async ({ repoId, repoName, path }): Promise<RepoStartInfo[]> => {
+        const resolution = await repoScriptsResolution(this.lifecycle, path);
+        const current = getRepoStart(taskId, repoId);
+        const error = "error" in resolution ? resolution.error : resolution.resolved.startError;
+        if (error && !current) return [{ repoId, repoName, status: "error", message: error }];
+        const starts = "resolved" in resolution ? resolution.resolved.starts : [];
+        if (!current && !starts.length) return [];
+        const variants = starts.flatMap(({ name }) => (name ? [name] : []));
+        const message = current?.message;
+        return [
+          {
+            repoId,
+            repoName,
+            ...(variants.length ? { variants } : {}),
+            variant: current?.variant,
+            status: current?.status ?? null,
+            ...(message ? { message } : {}),
+          },
+        ];
+      })
+    );
+    return infos.flat();
+  }
+
+  /**
+   * Starts a repository's start script and leaves it running. A script the user has not approved
+   * waits for review; `reviewed` approves it only while its content is the one they saw.
+   */
+  async startRepo(
+    taskId: string,
+    repoId: string,
+    options: { reviewed?: string; variant?: string } = {}
+  ): Promise<RepoStartState> {
+    const member = this.liveTask(taskId).members.find((item) => item.repoId === repoId);
+    if (!member) throw new OperationError("not_found", "Repository not found in this task.");
+    const request = `${taskId}:${repoId}`;
+    if (this.startRequests.has(request) || isStartActive(getRepoStart(taskId, repoId)))
+      throw new OperationError("start_active", "This repository's start script is still running.");
+    const pending = { taskId };
+    this.startRequests.set(request, pending);
+    try {
+      return await this.launchStartScript(pending, member, options);
+    } finally {
+      this.startRequests.delete(request);
+    }
+  }
+
+  private async launchStartScript(
+    request: StartRequest,
+    member: TaskMember,
+    { reviewed, variant }: { reviewed?: string; variant?: string }
+  ): Promise<RepoStartState> {
+    const { taskId } = request;
+    const { repoId, repoName } = member;
+    const resolution = await repoScriptsResolution(this.lifecycle, member.path);
+    if ("error" in resolution) throw new OperationError("start_failed", resolution.error);
+    const { starts, startError } = resolution.resolved;
+    if (startError) throw new OperationError("start_failed", startError);
+    const selected =
+      variant === undefined ? starts[0] : starts.find((item) => item.name === variant);
+    if (!selected && variant !== undefined)
+      throw new OperationError("not_found", `Unknown start variant '${variant}'.`);
+    if (!selected)
+      throw new OperationError(
+        "not_found",
+        `This repository declares no start script in ${SCRIPT_SOURCE_LABELS.worktreemanager}.`
+      );
+    const script = { source: "worktreemanager" as const, ...selected };
+    const defaultCheckout = getTaskSetup(taskId)?.repos.find(
+      (repo) => repo.repoId === repoId
+    )?.defaultCheckout;
+    const trusted = defaultCheckout
+      ? await scriptTrusted(member, script, script.hash === reviewed)
+      : checkoutStartApproved(taskId, repoId, script.hash, reviewed);
+    if (request.cancelled) throw new OperationError("start_cancelled", "Start cancelled.");
+    const task = this.liveTask(taskId);
+    if (getTaskSetup(taskId)?.active)
+      throw new OperationError("setup_active", "Wait for the task's setup to finish.");
+    const previousRun = getRepoStart(taskId, repoId)?.run ?? 0;
+    if (!trusted) {
+      const waiting: RepoStartState = {
+        variant: selected.name ?? undefined,
+        repoId,
+        repoName,
+        status: "waiting",
+        run: previousRun,
+        script: script.script,
+        reviewed: script.hash,
+      };
+      updateRepoStart(taskId, waiting);
+      return waiting;
+    }
+    const running: RepoStartState = {
+      variant: selected.name ?? undefined,
+      repoId,
+      repoName,
+      status: "running",
+      run: previousRun + 1,
+    };
+    let registered!: () => void;
+    request.registered = new Promise<void>((resolve) => {
+      registered = resolve;
+    });
+    updateRepoStart(taskId, running);
+    const workspace = this.getState().workspaces.find((item) => item.id === task.workspaceId);
+    void this.lifecycle
+      .runScript(
+        {
+          taskId,
+          session: scriptSession("start", repoId),
+          script: script.script,
+          cwd: member.path,
+          env: scriptEnv(task, member, workspace),
+        },
+        registered
+      )
+      .then(
+        (code) => ({ code }),
+        () => ({ error: "Start script could not start." })
+      )
+      .then((outcome) => {
+        registered();
+        finishRepoStart(taskId, repoId, running.run, outcome);
+      });
+    await request.registered;
+    return getRepoStart(taskId, repoId) ?? running;
+  }
+
+  /** Stops a repository's start script and the processes it started; its output stays available. */
+  async stopRepoStart(taskId: string, repoId: string) {
+    if (!isStartActive(getRepoStart(taskId, repoId)))
+      throw new OperationError("start_inactive", "This repository has no start script running.");
+    markStartStopping(taskId, repoId);
+    await this.startRequests.get(`${taskId}:${repoId}`)?.registered;
+    await scriptCancel(taskId, scriptSession("start", repoId));
+  }
+
+  async stopTaskStarts(taskId: string) {
+    for (const request of this.startRequests.values()) {
+      if (request.taskId === taskId) request.cancelled = true;
+    }
+    const active = getRepoStarts(taskId).filter(isStartActive);
+    await Promise.all(active.map(({ repoId }) => this.stopRepoStart(taskId, repoId)));
+  }
+
+  /** The member a setup or start command names, which it may omit in a task with a single repository. */
+  memberRepoId(taskId: string, repoId?: string): string {
     const { members } = this.liveTask(taskId);
     if (repoId === undefined && members.length !== 1)
       throw new OperationError("invalid_params", "Name one of the task's repositories.");
@@ -1547,10 +1734,11 @@ export class Operations {
         return { apiKey: this.linearKey(task.workspaceId) };
       });
       if (linked) return linked;
-      const issue = await new LinearService(apiKey).getIssue(wanted).catch(() => {
+      const issue = await new LinearService(apiKey).getIssue(wanted).catch((error: unknown) => {
         throw new OperationError(
           "linear_issue_unavailable",
-          "Could not load the Linear issue. Check the issue ID, workspace credentials, and connection."
+          "Could not load the Linear issue. Check the issue ID, workspace credentials, and connection.",
+          linearFailureOf(error)
         );
       });
       return this.enqueue(async () => {
@@ -1882,8 +2070,17 @@ export class Operations {
       options.deleteWorktrees && !options.skipTeardown
         ? await this.approvedTeardowns(tasks, options)
         : [];
+    for (const task of tasks)
+      for (const { repoId } of getRepoStarts(task.id)) markStartStopping(task.id, repoId);
     try {
-      await Promise.all(tasks.map((task) => closeTaskSessions(task.id)));
+      await Promise.all(
+        tasks.map(async (task) => {
+          for (const request of this.startRequests.values()) {
+            if (request.taskId === task.id) await request.registered;
+          }
+          await closeTaskSessions(task.id);
+        })
+      );
     } catch {
       throw new OperationError(
         "sessions_active",
@@ -1894,6 +2091,7 @@ export class Operations {
     await this.recordTokenUsage(tasks, warnings);
     if (!options.deleteWorktrees) {
       await this.removeTaskWorkspaces(tasks, warnings);
+      await this.forgetTaskData(tasks, warnings);
       return;
     }
     await this.runTeardowns(tasks, teardowns);
@@ -1916,6 +2114,13 @@ export class Operations {
         stage,
         message: `${stage} did not complete; retry this setup or cleanup step manually.`,
       });
+    await this.forgetTaskData(tasks, warnings);
+  }
+
+  private forgetTaskData(tasks: Task[], warnings: OperationWarning[]) {
+    return this.optional(warnings, "forget_task_data", undefined, () =>
+      this.lifecycle.forgetTaskData(tasks)
+    );
   }
 
   /** Repositories run in parallel; the worktrees of one share Git metadata, so they take turns. */
@@ -1976,6 +2181,7 @@ export class Operations {
         this.write({ tasks: this.getState().tasks.filter((item) => item.id !== id) })
       );
       clearTaskSetup(id);
+      clearRepoStarts(id);
       emitAppEvent(taskAppEvent("task.deleted", task));
       await this.archiveNotes([task], warnings);
       return { data: { id }, warnings };
@@ -2006,6 +2212,7 @@ export class Operations {
       });
       tasks.forEach((task) => {
         clearTaskSetup(task.id);
+        clearRepoStarts(task.id);
         emitAppEvent(taskAppEvent("task.deleted", task));
       });
       await this.archiveNotes(tasks, warnings);

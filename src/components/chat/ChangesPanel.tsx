@@ -11,6 +11,7 @@ import {
   reviewKeyOf,
   totals,
 } from "../../services/chat";
+import { useLayer } from "../../hooks/useLayer";
 import { AgentId } from "../../types";
 import { joinPath } from "../../platform";
 import { changedFilesTree } from "./changedFilesTree";
@@ -214,7 +215,6 @@ export function ChangesPanel({
   onThreadsChange,
   onSendComments,
   onOpenFile,
-  covered = false,
   onClose,
 }: {
   multiRepo: boolean;
@@ -228,7 +228,6 @@ export function ChangesPanel({
   onThreadsChange: DiffThreadsUpdate;
   onSendComments: () => Promise<void>;
   onOpenFile: (path: string, line?: number) => void;
-  covered?: boolean;
   onClose: () => void;
 }) {
   const [scope, setScope] = useState<ChangesScope>(initialScope);
@@ -339,20 +338,10 @@ export function ChangesPanel({
       "changes.previousChange": { handler: () => goToChange(-1) },
       "changes.layout": { handler: () => setLayout(layout === "unified" ? "split" : "unified") },
     },
-    focused && !covered
+    focused
   );
 
-  useEffect(() => panelRef.current?.focus(), []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || covered) return;
-      e.preventDefault();
-      onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, covered]);
+  useLayer(panelRef, { onClose });
 
   return (
     <section
@@ -436,15 +425,11 @@ export function ChangesPanel({
           ))}
         </div>
         {commentCount > 0 && (
-          <Button
-            onClick={() => void sendComments()}
-            loading={sending}
-            className="h-7 px-2 text-xs"
-          >
+          <Button onClick={() => void sendComments()} loading={sending} size="sm">
             Send {commentCount === 1 ? "1 comment" : `${commentCount} comments`}
           </Button>
         )}
-        <Button variant="ghost" onClick={onClose} aria-label="Close changes" className="h-7 px-1.5">
+        <Button variant="ghost" onClick={onClose} aria-label="Close changes" size="icon">
           <CloseIcon size={14} />
         </Button>
       </header>
@@ -516,7 +501,8 @@ export function ChangesPanel({
                   <Button
                     variant="ghost"
                     onClick={() => onOpenFile(joinPath(selected.folder, selected.path))}
-                    className="shrink-0 h-6 px-1.5 text-xs"
+                    size="xs"
+                    className="shrink-0"
                   >
                     Open file
                   </Button>

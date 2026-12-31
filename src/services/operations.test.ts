@@ -7,11 +7,16 @@ import { Operations, CreateTaskInput } from "./operations";
 import { openEditorForWorktree } from "./openEditor";
 import { archiveTaskNote, ensureTaskNote } from "./notes";
 import { LinearService } from "./linear";
+import { UnreachableError } from "./linearFailure";
 import { restorePinnedPlace, restoreTaskPin } from "./taskPins";
 import { compareTaskPins, normalizeTasks } from "../utils";
 import { taskNoteFileName } from "./notes";
+import { clearRepoStarts, getRepoStart, getRepoStarts } from "./repoStart";
 import { closeTaskSessions } from "./taskSessions";
 import {
+  beginSetupRun,
+  initializeTaskSetup,
+  endSetupRun,
   clearTaskSetup,
   countTaskSetups,
   DetectedStep,
@@ -106,6 +111,7 @@ const noScripts: ResolvedScripts = {
   setupHash: null,
   teardown: null,
   teardownHash: null,
+  starts: [],
 };
 
 beforeEach(() => {
@@ -738,12 +744,14 @@ describe("shared operations", () => {
     expect(archiveTaskNote).not.toHaveBeenCalled();
     expect(lifecycle.removedTaskWorkspaces).toEqual([]);
     expect(lifecycle.cleanedTasks).toEqual([]);
+    expect(lifecycle.forgottenTasks).toEqual([]);
     lifecycle.succeed("removeWorktree");
     await operations.deleteWorkspace("w1", { deleteWorktrees: true, force: true });
     expect(lifecycle.worktrees.size).toBe(0);
     expect(operations.getState().workspaces).toEqual([]);
     expect(operations.getState().tasks).toEqual([]);
     expect(archiveTaskNote).toHaveBeenCalledWith(DEFAULT_STATE.vault, task, true);
+    expect(lifecycle.forgottenTasks).toEqual([task]);
   });
 
   it("keeps worktrees and local configs when forgetting a task", async () => {
@@ -753,8 +761,20 @@ describe("shared operations", () => {
     expect(lifecycle.worktrees.size).toBe(2);
     expect(lifecycle.removedTaskWorkspaces).toEqual([task]);
     expect(lifecycle.cleanedTasks).toEqual([]);
+    expect(lifecycle.forgottenTasks).toEqual([task]);
     expect(archiveTaskNote).toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    "deletes the task when its stored data cannot be removed (delete worktrees: %s)",
+    async (deleteWorktrees) => {
+      const { operations, lifecycle } = fixture([task]);
+      lifecycle.fail("forgetTaskData");
+      const result = await operations.deleteTask(task.id, { deleteWorktrees });
+      expect(result.warnings).toEqual([expect.objectContaining({ stage: "forget_task_data" })]);
+      expect(operations.getState().tasks).toEqual([]);
+    }
+  );
 
   it.each([false, true])(
     "cleans stable and legacy workspace paths (delete worktrees: %s)",
@@ -1370,6 +1390,221 @@ describe("repository scripts", () => {
   });
 });
 
+describe("start scripts", () => {
+  const startable: ResolvedScripts = {
+    ...noScripts,
+    starts: [{ name: null, script: "pnpm dev", hash: "start-hash" }],
+  };
+  const approved = { "/repos/api": ["start-hash"] };
+
+  function startFixture(scripts: ResolvedScripts | string = startable) {
+    const result = fixture([task]);
+    result.lifecycle.scripts.set("/repos/api", scripts);
+    return result;
+  }
+  const settled = (status: string) =>
+    vi.waitFor(() => expect(getRepoStart("t1", "api")?.status).toBe(status));
+
+  beforeEach(() => {
+    clearRepoStarts("t1");
+    clearTaskSetup("t1");
+    initializeTaskSetup(task, [], new Set(["api"]));
+    endSetupRun(task.id);
+  });
+
+  it("defaults to the first variant and approves only the selected script", async () => {
+    const { operations, lifecycle } = startFixture({
+      ...noScripts,
+      starts: [
+        { name: "Local", script: "make local", hash: "local" },
+        { name: "Snapshot", script: "make snapshot", hash: "snapshot" },
+      ],
+    });
+    expect(await operations.listRepoStarts("t1")).toMatchObject([
+      { variants: ["Local", "Snapshot"] },
+    ]);
+    expect(await operations.startRepo("t1", "api")).toMatchObject({
+      variant: "Local",
+      status: "waiting",
+    });
+    await expect(operations.startRepo("t1", "api", { variant: "missing" })).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(
+      await operations.startRepo("t1", "api", { variant: "Snapshot", reviewed: "local" })
+    ).toMatchObject({ script: "make snapshot", status: "waiting" });
+    await operations.startRepo("t1", "api", { variant: "Snapshot", reviewed: "snapshot" });
+    await settled("finished");
+    expect(lifecycle.scriptRuns).toMatchObject([{ script: "make snapshot" }]);
+  });
+
+  it("runs only the script the user reviewed, asking again when it changes", async () => {
+    const { operations, lifecycle } = startFixture();
+    expect(await operations.startRepo("t1", "api")).toMatchObject({
+      status: "waiting",
+      script: "pnpm dev",
+      reviewed: "start-hash",
+    });
+    lifecycle.scripts.set("/repos/api", {
+      ...startable,
+      starts: [{ name: null, script: "other", hash: "other-hash" }],
+    });
+    expect(await operations.startRepo("t1", "api", { reviewed: "start-hash" })).toMatchObject({
+      status: "waiting",
+      script: "other",
+    });
+    expect(lifecycle.scriptRuns).toEqual([]);
+
+    const release = lifecycle.hold("runScript");
+    expect(await operations.startRepo("t1", "api", { reviewed: "other-hash" })).toMatchObject({
+      status: "running",
+      run: 1,
+    });
+    release();
+    await settled("finished");
+    expect(lifecycle.scriptRuns).toMatchObject([
+      { session: "start:api", script: "other", cwd: "/wt/api/feature" },
+    ]);
+  });
+
+  it("reports an invalid variant only for start", async () => {
+    const { operations } = startFixture({ ...noScripts, startError: "Missing default" });
+    expect(await operations.listRepoStarts("t1")).toMatchObject([
+      { status: "error", message: "Missing default" },
+    ]);
+    await expect(operations.startRepo("t1", "api")).rejects.toThrow("Missing default");
+  });
+
+  it.each(["foreign", "unknown"])("requires checkout approval for %s origins", async (origin) => {
+    vi.mocked(loadScriptApprovals).mockResolvedValue(approved);
+    const { operations, lifecycle } = startFixture();
+    clearTaskSetup(task.id);
+    if (origin === "foreign") {
+      initializeTaskSetup(task, []);
+      endSetupRun(task.id);
+    }
+    expect(await operations.startRepo("t1", "api")).toMatchObject({ status: "waiting" });
+    expect(lifecycle.scriptRuns).toEqual([]);
+    await operations.startRepo("t1", "api", { reviewed: "start-hash" });
+    await settled("finished");
+    expect(await operations.startRepo("t1", "api")).toMatchObject({ status: "running" });
+    await settled("finished");
+  });
+
+  it("cancels a pending start when the editor closes", async () => {
+    vi.mocked(loadScriptApprovals).mockResolvedValue(approved);
+    const { operations, lifecycle } = startFixture();
+    const release = lifecycle.hold("readScripts");
+    const starting = operations.startRepo("t1", "api");
+    await operations.stopTaskStarts("t1");
+    release();
+    await expect(starting).rejects.toMatchObject({ code: "start_cancelled" });
+    expect(lifecycle.scriptRuns).toEqual([]);
+  });
+
+  it("waits for native registration before sending Stop", async () => {
+    vi.mocked(loadScriptApprovals).mockResolvedValue(approved);
+    const { operations, lifecycle } = startFixture();
+    let registered: (() => void) | undefined;
+    let exit!: () => void;
+    vi.spyOn(lifecycle, "runScript").mockImplementation((_run, onStarted) => {
+      registered = onStarted;
+      return new Promise((resolve) => {
+        exit = () => resolve(null);
+      });
+    });
+    const starting = operations.startRepo("t1", "api");
+    await vi.waitFor(() => expect(lifecycle.runScript).toHaveBeenCalled());
+    const closing = operations.stopTaskStarts("t1");
+    expect(invoke).not.toHaveBeenCalledWith("script_cancel", expect.anything());
+    registered?.();
+    await Promise.all([starting, closing]);
+    expect(invoke).toHaveBeenCalledWith("script_cancel", { taskId: "t1", session: "start:api" });
+    exit();
+    await settled("stopped");
+  });
+
+  it("stops a running script and keeps a second start from replacing it", async () => {
+    vi.mocked(loadScriptApprovals).mockResolvedValue(approved);
+    const { operations, lifecycle } = startFixture();
+    lifecycle.exitCode = () => 143;
+    const release = lifecycle.hold("runScript");
+    await operations.startRepo("t1", "api");
+    await expect(operations.startRepo("t1", "api")).rejects.toMatchObject({ code: "start_active" });
+    await operations.stopTaskStarts("t1");
+    expect(invoke).toHaveBeenCalledWith("script_cancel", { taskId: "t1", session: "start:api" });
+    expect(getRepoStart("t1", "api")?.status).toBe("stopping");
+    release();
+    await settled("stopped");
+    await expect(operations.stopRepoStart("t1", "api")).rejects.toMatchObject({
+      code: "start_inactive",
+    });
+  });
+
+  it("reports a script that fails and one that cannot start", async () => {
+    vi.mocked(loadScriptApprovals).mockResolvedValue(approved);
+    const { operations, lifecycle } = startFixture();
+    lifecycle.exitCode = () => 3;
+    await operations.startRepo("t1", "api");
+    await settled("error");
+    expect(await operations.listRepoStarts("t1")).toEqual([
+      {
+        repoId: "api",
+        repoName: "api",
+        status: "error",
+        message: "Start script exited with code 3.",
+      },
+    ]);
+    lifecycle.fail("runScript");
+    await operations.startRepo("t1", "api");
+    await vi.waitFor(() =>
+      expect(getRepoStart("t1", "api")).toMatchObject({
+        run: 2,
+        message: "Start script could not start.",
+      })
+    );
+  });
+
+  it("lists only the repositories that declare a start script or have an invalid config", async () => {
+    const { operations, lifecycle } = startFixture();
+    expect(await operations.listRepoStarts("t1")).toEqual([
+      { repoId: "api", repoName: "api", status: null },
+    ]);
+    lifecycle.scripts.set("/repos/api", "Invalid .worktreemanager.toml");
+    expect(await operations.listRepoStarts("t1")).toEqual([
+      {
+        repoId: "api",
+        repoName: "api",
+        status: "error",
+        message: "Invalid .worktreemanager.toml",
+      },
+    ]);
+    await expect(operations.startRepo("t1", "api")).rejects.toMatchObject({ code: "start_failed" });
+  });
+
+  it("rejects repositories without a start script, unknown ones and an active setup", async () => {
+    vi.mocked(loadScriptApprovals).mockResolvedValue(approved);
+    const { operations, lifecycle } = startFixture();
+    await expect(operations.startRepo("t1", "web")).rejects.toMatchObject({ code: "not_found" });
+    await expect(operations.startRepo("t1", "gone")).rejects.toMatchObject({ code: "not_found" });
+    beginSetupRun(task);
+    await expect(operations.startRepo("t1", "api")).rejects.toMatchObject({ code: "setup_active" });
+    expect(lifecycle.scriptRuns).toEqual([]);
+  });
+
+  it("forgets a deleted task's running script", async () => {
+    vi.mocked(loadScriptApprovals).mockResolvedValue(approved);
+    const { operations, lifecycle } = startFixture();
+    const release = lifecycle.hold("runScript");
+    await operations.startRepo("t1", "api");
+    await operations.deleteTask("t1", { deleteWorktrees: true });
+    expect(closeTaskSessions).toHaveBeenCalledWith("t1");
+    release();
+    await vi.waitFor(() => expect(lifecycle.scriptRuns).toHaveLength(1));
+    expect(getRepoStarts("t1")).toEqual([]);
+  });
+});
+
 async function configured(tasks = [task]) {
   const result = fixture(tasks);
   await result.operations.change((state) => ({
@@ -1795,6 +2030,15 @@ describe("linkTaskIssue", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
+  it("keeps why Linear failed for the automations", async () => {
+    const { operations } = await configured();
+    vi.mocked(LinearService.prototype.getIssue).mockRejectedValueOnce(new UnreachableError("down"));
+    await expect(operations.linkTaskIssue("t1", "WOR-80")).rejects.toMatchObject({
+      code: "linear_issue_unavailable",
+      details: { service: "linear", failure: "transient" },
+    });
+  });
+
   it("serializes competing links so only the first succeeds", async () => {
     const { operations } = await configured();
     const results = await Promise.allSettled([
@@ -1819,6 +2063,12 @@ describe("createIssue", () => {
     await expect(operations.createIssue("w1", attempt)).rejects.toMatchObject({
       code: "linear_failed",
       message: "Linear did not answer within 60s",
+      details: undefined,
+    });
+    create.mockRejectedValueOnce(new UnreachableError("Linear could not be reached: offline"));
+    await expect(operations.createIssue("w1", attempt)).rejects.toMatchObject({
+      code: "linear_failed",
+      details: { service: "linear", failure: "transient" },
     });
   });
 
@@ -1834,20 +2084,26 @@ describe("createIssue", () => {
 });
 
 describe("starting the issue of a new task", () => {
-  it("leaves the issue alone unless asked", async () => {
+  it("moves the linked issue unless told not to", async () => {
     const start = vi.spyOn(LinearService.prototype, "startIssue").mockResolvedValue(true);
     start.mockClear();
     const { operations } = await configured([]);
-    await operations.createTask(input);
+    await operations.createTask({ ...input, startIssue: false });
+    await operations.createTask({ ...input, branchName: "unlinked", linearIssue: undefined });
     expect(start).not.toHaveBeenCalled();
-    await operations.createTask({ ...input, branchName: "other", startIssue: true });
+    await operations.createTask({ ...input, branchName: "other" });
     expect(start).toHaveBeenCalledExactlyOnceWith("issue-id");
+  });
+
+  it("creates the task without warnings when the workspace has no Linear", async () => {
+    const { operations } = fixture([]);
+    expect((await operations.createTask(input)).warnings).toEqual([]);
   });
 
   it("keeps the task and warns when Linear fails", async () => {
     vi.spyOn(LinearService.prototype, "startIssue").mockRejectedValue(new Error("offline"));
     const { operations } = await configured([]);
-    const { data, warnings } = await operations.createTask({ ...input, startIssue: true });
+    const { data, warnings } = await operations.createTask(input);
     expect(operations.task(data.id)).toMatchObject({ linearIssueIdentifier: "WOR-80" });
     expect(warnings).toContainEqual({
       stage: "linear",

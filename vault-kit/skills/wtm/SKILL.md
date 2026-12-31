@@ -41,6 +41,7 @@ wtm task pr-ready <id> --pr <url>        # mark a draft PR of its Linear issue r
 wtm task note <id>                       # path of the task note, created if missing
 wtm task setup <id>                      # setup steps per repository and those waiting for review in the app
 wtm task setup-retry <id> [--repo <id>] [--detected]   # wtm task setup-stop <id> stops a running script
+wtm task start <id> [--repo <id>] [--variant <name>]        # run the repository's start script (dev server); start-status <id> lists them, start-stop <id> stops one
 wtm task conversations <id>              # its agents' conversations: id, agent, title, open tab
 wtm task conversation-rename <id> <conversation> --title <text>
 wtm task conversation-archive <id> <conversation>        # only one that is not open
@@ -64,7 +65,7 @@ wtm automation runs <name> [--before <run_id>] [--limit <n>]   # newest first; p
 wtm automation status <name> <run_id>    # one run: status, items and step attempts
 ```
 
-Task input: `{"workspaceId":"…","branchName":"…","repoIds":["…"],"linearIssue":{"id":"<uuid>","identifier":"WOR-80","title":"…"}}`. Omit `repoIds` to include every repository. With `linearIssue`, pass Linear's exact `branchName`, and add `"startIssue":true` to move the issue to In Progress as the app does.
+Task input: `{"workspaceId":"…","branchName":"…","repoIds":["…"],"linearIssue":{"id":"<uuid>","identifier":"WOR-80","title":"…"}}`. Omit `repoIds` to include every repository. With `linearIssue`, pass Linear's exact `branchName`; an issue not started yet moves to In Progress as in the app, unless you add `"startIssue":false`.
 
 `wtm task chat` sends `--message` without a prefix by default. Include the context the agent needs in the message, or pass `--with-template` to prepend the user's configured first-prompt template. Add that flag to callers that relied on the previous default. With `--tab`, the template is never prepended, even with `--with-template`. Manual UI chats still prefill the composer.
 

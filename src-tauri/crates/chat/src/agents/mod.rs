@@ -34,9 +34,10 @@ pub struct LaunchContext<'a> {
     pub session_store: &'a Path,
 }
 
-/// What a chat open asks for: the conversation to resume (if any), whether the user picked it
-/// explicitly, a saved fork that the agent may not have persisted yet, and the digest of the
-/// conversation it continues from another agent, for a conversation that has not received it.
+/// What a chat open asks for: the conversation to resume (if any), whether it must resume or fail
+/// because the user picked it or it has messages, a saved fork that the agent may not have
+/// persisted yet, and the digest of the conversation it continues from another agent, for a
+/// conversation that has not received it.
 pub struct ChatRequest {
     pub cwd: String,
     pub extra_dirs: Vec<String>,
@@ -143,7 +144,7 @@ impl Default for Agents {
     }
 }
 
-fn user_agents() -> Vec<Arc<dyn AgentAdapter>> {
+pub(crate) fn user_agents() -> Vec<Arc<dyn AgentAdapter>> {
     vec![
         Arc::new(user_claude()),
         Arc::new(user_codex()),
@@ -201,10 +202,13 @@ impl Agents {
 
     #[cfg(test)]
     pub(crate) fn missing() -> Self {
-        Self::new(
-            claude::Claude::new("/missing-test-agent", None),
-            codex::Codex::new("/missing-test-agent", None, None),
-        )
+        const PROGRAM: &str = "/missing-test-agent";
+        Self::with_adapters(vec![
+            Arc::new(claude::Claude::new(PROGRAM, None)),
+            Arc::new(codex::Codex::new(PROGRAM, None, None)),
+            Arc::new(opencode::OpenCode::new(PROGRAM, None)),
+            Arc::new(grok::Grok::new(PROGRAM, None)),
+        ])
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -338,7 +342,15 @@ mod tests {
             .iter()
             .map(|agent| (agent.id, agent.label))
             .collect();
-        assert_eq!(names, [("claude", "Claude Code"), ("codex", "Codex")]);
+        assert_eq!(
+            names,
+            [
+                ("claude", "Claude Code"),
+                ("codex", "Codex"),
+                ("opencode", "OpenCode"),
+                ("grok", "Grok Build"),
+            ]
+        );
         assert!(catalog.iter().all(|agent| !agent.installed));
     }
 
@@ -351,7 +363,7 @@ mod tests {
             .unwrap();
         let catalog = tauri::async_runtime::block_on(agents_catalog(app.handle().clone())).unwrap();
         let ids: Vec<_> = catalog.iter().map(|agent| agent.id).collect();
-        assert_eq!(ids, ["claude", "codex"]);
+        assert_eq!(ids, ["claude", "codex", "opencode", "grok"]);
     }
 
     #[test]

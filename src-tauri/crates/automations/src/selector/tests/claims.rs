@@ -81,7 +81,7 @@ struct Overtaken<'a> {
 }
 
 impl Selector for Overtaken<'_> {
-    fn select(&self, input: &SelectorInput) -> Result<SelectorOutput, String> {
+    fn select(&self, input: &SelectorInput) -> Result<SelectorOutput, ServiceError> {
         let other = claim_in(
             self.store,
             &self.other,
@@ -150,7 +150,7 @@ fn runs_that_read_the_queue_at_once_do_not_exceed_the_active_pool() {
 fn a_run_that_ended_while_it_read_the_queue_takes_nothing() {
     struct Ends<'a>(&'a RunStore, String);
     impl Selector for Ends<'_> {
-        fn select(&self, input: &SelectorInput) -> Result<SelectorOutput, String> {
+        fn select(&self, input: &SelectorInput) -> Result<SelectorOutput, ServiceError> {
             end(self.0, &self.1, ItemStatus::Canceled);
             queue(&["a"]).select(input)
         }
@@ -271,16 +271,33 @@ fn github_failures_that_may_pass_take_nothing_and_the_others_fail() {
     let scratch = Scratch::new();
     let store = scratch.store();
     let run_id = routine_run(&store, false);
-    let answer = |error: GithubError| {
+    let answer = |error: ServiceError| {
         let failing = FakePullRequests::answering(Err(error));
         claim_in(&store, &run_id, &policy(), &queue(&["a"]), &failing)
     };
 
-    let passing = answer(GithubError::transient("rate limited".into()));
+    let passing = answer(ServiceError::unreachable(
+        Service::Github,
+        "rate limited".into(),
+    ));
     let lasting = answer("no such repository".to_string().into());
 
     assert_eq!(passing, Ok(Claimed::Nothing("rate limited".into())));
     assert_eq!(lasting, Err("no such repository".into()));
+}
+
+#[test]
+fn a_queue_out_of_reach_takes_nothing_and_one_that_fails_otherwise_fails() {
+    let scratch = Scratch::new();
+    let store = scratch.store();
+    let run_id = routine_run(&store, false);
+    let read = |queue: FakeSelector| claim_in(&store, &run_id, &policy(), &queue, &no_busy_files());
+
+    let passing = read(FakeSelector::unreachable("Linear answered 503"));
+    let lasting = read(FakeSelector::failing("exit 1"));
+
+    assert_eq!(passing, Ok(Claimed::Nothing("Linear answered 503".into())));
+    assert_eq!(lasting, Err("exit 1".into()));
 }
 
 #[test]
@@ -330,7 +347,7 @@ fn moving_cursor(ids: &[&str], cursor: i64) -> FakeSelector {
 fn the_cursor_moves_with_the_item_and_never_back() {
     struct MovesFirst<'a>(&'a RunStore, FakeSelector);
     impl Selector for MovesFirst<'_> {
-        fn select(&self, input: &SelectorInput) -> Result<SelectorOutput, String> {
+        fn select(&self, input: &SelectorInput) -> Result<SelectorOutput, ServiceError> {
             let state = AutomationState {
                 cursor: Some(json!(9)),
                 ..self.0.state(NAME).unwrap()

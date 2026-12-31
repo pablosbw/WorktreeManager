@@ -4,6 +4,7 @@ import { ChevronLeftIcon, CloseIcon, DocumentIcon, RefreshIcon, SpinnerIcon } fr
 import { MarkdownText } from "./ChatItemView";
 import { FilePreview } from "./FilePreview";
 import { usePreviewFile } from "./previewFile";
+import { useLayer } from "../../hooks/useLayer";
 import { chatWriteFile } from "../../services/chat";
 import {
   directoryOf,
@@ -121,7 +122,10 @@ export function MarkdownPreviewPanel({
     setFileEdit(edit);
     onUnsavedFileEdit?.(edit && hasUnsavedText(edit) ? { ...edit, source } : null);
   };
-  const requestClose = () => (unsaved ? setConfirmingClose(true) : onClose());
+  const askBeforeDiscarding = () => {
+    if (unsaved) setConfirmingClose(true);
+    return !unsaved;
+  };
   const stopEditing = () => {
     changeFileEdit(null);
     setSaveError(null);
@@ -153,6 +157,7 @@ export function MarkdownPreviewPanel({
   const { entries, body } = useMemo(() => splitFrontmatter(text), [text]);
   const summary = useMemo(() => documentSummary(text), [text]);
   const panelRef = useRef<HTMLElement>(null);
+  const requestClose = useLayer(panelRef, { onClose, canClose: askBeforeDiscarding });
   const scrollRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement>(null);
   const outline = useOutline(articleRef, editing || fileEdit ? "" : body);
@@ -174,29 +179,6 @@ export function MarkdownPreviewPanel({
     [folders, path]
   );
 
-  const requestCloseRef = useRef(requestClose);
-  useEffect(() => {
-    requestCloseRef.current = requestClose;
-  });
-
-  useEffect(() => {
-    const returnFocus = document.activeElement;
-    panelRef.current?.focus();
-    return () => {
-      if (returnFocus instanceof HTMLElement) returnFocus.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      e.preventDefault();
-      requestCloseRef.current();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
-
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     setActive(0);
@@ -216,7 +198,7 @@ export function MarkdownPreviewPanel({
             onClick={() => setHistory((current) => current.slice(0, -1))}
             aria-label="Back"
             title="Back"
-            className="h-7 px-1.5"
+            size="icon"
           >
             <ChevronLeftIcon />
           </Button>
@@ -235,7 +217,7 @@ export function MarkdownPreviewPanel({
         {canEdit && (
           <Button
             variant="secondary"
-            className="h-7 px-2 text-xs"
+            size="sm"
             disabled={editable.disabled}
             onClick={() => setEditing((current) => !current)}
           >
@@ -245,25 +227,20 @@ export function MarkdownPreviewPanel({
         {editableFile && !fileEdit && (
           <Button
             variant="secondary"
-            className="h-7 px-2 text-xs"
+            size="sm"
             onClick={() => changeFileEdit({ base: editableFile.text, text: editableFile.text })}
           >
             Edit file
           </Button>
         )}
         {fileEdit && (
-          <Button
-            variant="ghost"
-            className="h-7 px-2 text-xs"
-            disabled={saving}
-            onClick={stopEditing}
-          >
+          <Button variant="ghost" size="sm" disabled={saving} onClick={stopEditing}>
             Cancel
           </Button>
         )}
         {fileEdit && editableFile && (
           <Button
-            className="h-7 px-2 text-xs"
+            size="sm"
             disabled={busy || !unsaved}
             loading={saving}
             onClick={() => void saveFile(fileEdit, editableFile.path)}
@@ -277,7 +254,7 @@ export function MarkdownPreviewPanel({
             onClick={() => setRevision((current) => current + 1)}
             aria-label="Reload document"
             title="Reload document"
-            className="h-7 px-1.5"
+            size="icon"
           >
             <RefreshIcon />
           </Button>
@@ -287,7 +264,7 @@ export function MarkdownPreviewPanel({
           onClick={requestClose}
           aria-label="Close preview"
           title="Close preview (Esc)"
-          className="h-7 px-1.5"
+          size="icon"
         >
           <CloseIcon size={14} />
         </Button>
@@ -386,14 +363,10 @@ export function MarkdownPreviewPanel({
           className="flex items-center gap-2 border-t border-border px-4 py-2 text-xs"
         >
           <span className="flex-1 text-text-primary">Discard your unsaved changes?</span>
-          <Button
-            variant="ghost"
-            className="h-7 px-2 text-xs"
-            onClick={() => setConfirmingClose(false)}
-          >
+          <Button variant="ghost" size="sm" onClick={() => setConfirmingClose(false)}>
             Keep editing
           </Button>
-          <Button variant="danger" className="h-7 px-2 text-xs" onClick={onClose}>
+          <Button variant="danger" size="sm" onClick={onClose}>
             Discard
           </Button>
         </div>

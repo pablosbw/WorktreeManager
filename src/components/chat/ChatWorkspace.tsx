@@ -17,6 +17,7 @@ import { itemActions, PipelineStep, takeOverItem } from "../../services/automati
 import { AutomationSessionFooter } from "./AutomationSessionFooter";
 import { useAgentCatalog } from "../../hooks/useAgentCatalog";
 import { SessionStatus } from "../../hooks/useTerminalSession";
+import { forgetModalFocusReturn } from "../../hooks/useLayer";
 import { describeAgent } from "../../services/agents";
 import {
   ChatOpenIntent,
@@ -577,11 +578,7 @@ export function ChatWorkspace({
         loaded && (
           <div className="flex-1 flex flex-col items-center justify-center gap-3">
             <p className="text-sm text-text-muted">No conversations are open.</p>
-            <Button
-              variant="secondary"
-              className="h-8 text-xs"
-              onClick={() => void run(() => openTab(agent))}
-            >
+            <Button variant="secondary" size="md" onClick={() => void run(() => openTab(agent))}>
               <PlusIcon />
               {newLabel}
             </Button>
@@ -596,10 +593,12 @@ export function ChatWorkspace({
         openInTabs={openInTabs}
         onClose={() => setSessionsOpen(false)}
         onPick={(owner, id) => {
+          forgetModalFocusReturn();
           setSessionsOpen(false);
           applyIntent({ agent: owner, mode: "restart", conversation: id });
         }}
         onNew={() => {
+          forgetModalFocusReturn();
           setSessionsOpen(false);
           void run(() => openTab(agent));
         }}
