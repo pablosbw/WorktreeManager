@@ -1,5 +1,5 @@
 import { Dispatch, SetStateAction, useEffect, useId, useState } from "react";
-import { LinearService } from "../../services/linear";
+import type { IssueTracker } from "../../services/issueTracker";
 import { LinearIssue, LinearTeam } from "../../types";
 import { Input } from "../ui/Input";
 
@@ -10,7 +10,7 @@ export interface NewLinearIssueDraft {
 }
 
 interface NewLinearIssueFormProps {
-  linear: LinearService;
+  linear: IssueTracker;
   value: NewLinearIssueDraft;
   onChange: Dispatch<SetStateAction<NewLinearIssueDraft>>;
   disabled: boolean;
@@ -29,6 +29,7 @@ export function NewLinearIssueForm({
   const [teams, setTeams] = useState<LinearTeam[]>([]);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
+  const clickUp = linear.tracker === "ClickUp";
   const fieldsDisabled = disabled || !!createdIssue;
 
   useEffect(() => {
@@ -46,7 +47,12 @@ export function NewLinearIssueForm({
         }));
       })
       .catch(() => {
-        if (!cancelled) setError("Could not load Linear teams");
+        if (!cancelled)
+          setError(
+            linear.tracker === "ClickUp"
+              ? "Could not load ClickUp Lists"
+              : "Could not load Linear teams"
+          );
       });
     return () => {
       cancelled = true;
@@ -69,7 +75,7 @@ export function NewLinearIssueForm({
       />
       <div className="flex flex-col gap-1.5">
         <label htmlFor={`${id}-team`} className="text-sm font-medium text-text-secondary">
-          Team
+          {clickUp ? "List" : "Team"}
         </label>
         <select
           id={`${id}-team`}
@@ -80,7 +86,7 @@ export function NewLinearIssueForm({
         >
           {teams.map((team) => (
             <option key={team.id} value={team.id}>
-              {team.name} ({team.key})
+              {clickUp ? team.name : `${team.name} (${team.key})`}
             </option>
           ))}
         </select>

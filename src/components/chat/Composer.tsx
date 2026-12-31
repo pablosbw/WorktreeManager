@@ -80,7 +80,7 @@ import {
 import { useAgentCatalog } from "../../hooks/useAgentCatalog";
 import { useFileDrop } from "../../hooks/useFileDrop";
 import { IssueSearchState, useLinearIssueSearch } from "../../hooks/useLinearIssueSearch";
-import { useLinear } from "../../contexts/useLinear";
+import { useLinear, useTrackerName } from "../../contexts/useLinear";
 import { useWorkspaceTasks } from "../../contexts/useWorkspaceTasks";
 import { taskIdentifier, useConversationSearch } from "../../hooks/useConversationSearch";
 import { AgentId } from "../../types";
@@ -160,13 +160,13 @@ const isPasteInlineShortcut = (event: KeyboardEvent) =>
 const TRIGGER_LABEL = {
   slash: "Commands",
   mention: "Files",
-  issue: "Linear issues",
+  issue: "Issues",
   conversation: "Other tasks' conversations",
 };
 
 const ISSUE_SEARCH_EMPTY: Record<IssueSearchState, string> = {
-  loading: "Searching Linear…",
-  failed: "Couldn't load issues from Linear",
+  loading: "Searching issues…",
+  failed: "Couldn't load issues",
   done: "No matching issues",
 };
 
@@ -255,6 +255,7 @@ export function Composer({
   const sendable = Boolean(text.trim() || hasContext);
   const shellCommand = queuedEdit || hasContext ? null : shellCommandOf(text);
   const linearConnected = useLinear() !== null;
+  const tracker = useTrackerName();
   const otherTasks = useWorkspaceTasks().some((task) => task.id !== taskId);
   const trigger =
     picker || dismissed === text || shellCommand !== null
@@ -736,7 +737,7 @@ export function Composer({
       ? `Starting ${agentLabel}…`
       : busy
         ? `${agentLabel} is working — messages you send now run after this turn${descriptor.capabilities.steer ? " unless you steer them" : ""} (Esc to stop)`
-        : `Message ${agentLabel} — / for commands, ! to run a shell command, @ for files${linearConnected ? ", # for Linear issues" : ""}${otherTasks ? ", & for other tasks' conversations" : ""}${canAttach ? ", paste images" : ""}`;
+        : `Message ${agentLabel} — / for commands, ! to run a shell command, @ for files${linearConnected ? `, # for ${tracker} issues` : ""}${otherTasks ? ", & for other tasks' conversations" : ""}${canAttach ? ", paste images" : ""}`;
 
   return (
     <div

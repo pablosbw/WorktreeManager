@@ -14,7 +14,7 @@ interface LinearKeyFieldProps {
   autoFocus?: boolean;
 }
 
-/** Linear API-key input with a Validate button and connection status. */
+/** Linear or ClickUp API-key input with a Validate button and connection status. */
 export function LinearKeyField({
   linearKey,
   linearValid,
@@ -23,7 +23,7 @@ export function LinearKeyField({
   linearError,
   onChange,
   onValidate,
-  label = "Linear API key (optional)",
+  label = "Linear or ClickUp API key (optional)",
   autoFocus,
 }: LinearKeyFieldProps) {
   const inputId = useId();
@@ -38,7 +38,7 @@ export function LinearKeyField({
           className={`flex-1 rounded-lg border bg-bg-tertiary px-3 py-2 text-sm text-text-primary placeholder:text-text-muted outline-none transition-colors focus:border-accent ${
             linearError ? "border-danger" : "border-border"
           }`}
-          placeholder="lin_api_..."
+          placeholder="lin_api_... or pk_..."
           value={linearKey}
           onChange={(e) => onChange(e.target.value)}
           type="password"
@@ -67,7 +67,8 @@ export function LinearKeyField({
       )}
       {linearError && <p className="text-xs text-danger">{linearError}</p>}
       <p className="text-xs text-text-muted">
-        Connect Linear to search issues when creating worktrees
+        Connect Linear or ClickUp to search issues when creating worktrees. ClickUp gives its token
+        in Settings → Apps.
       </p>
     </div>
   );

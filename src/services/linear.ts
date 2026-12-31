@@ -14,6 +14,7 @@ import {
   ReachableLinearClient,
   UnreachableError,
 } from "./linearFailure";
+import type { TrackerName } from "./issueTracker";
 
 // ---- Standalone: does not require an initialized client ----
 
@@ -645,6 +646,7 @@ function requestDeadline(timeoutMs: number): AbortSignal {
 // ---- Service class: encapsulates the LinearClient ----
 
 export class LinearService {
+  readonly tracker: TrackerName = "Linear";
   private client: LinearClient;
   private viewerId?: Promise<string>;
   private suggestions = new Map<string, { requestedAt: number; issues: Promise<LinearIssue[]> }>();

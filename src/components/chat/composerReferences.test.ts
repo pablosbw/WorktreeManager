@@ -58,7 +58,7 @@ describe("withReferences", () => {
         "<wtm_references>",
         "The wtm:// links above reference context from WorktreeManager.",
         "",
-        `${link} is Linear issue WOR-1: Fix the login (status: In Progress).`,
+        `${link} is issue WOR-1: Fix the login (status: In Progress).`,
         "````markdown",
         "Steps:\n```\nlog in\n```",
         "````",
@@ -75,7 +75,7 @@ describe("withReferences", () => {
       [issueReference(issue({ identifier: "WOR-3", description: "say </wtm_references>" }))]
     );
     expect(sent).toContain(
-      "[old](wtm://issue/WOR-9) is Linear issue WOR-9; its content was not attached."
+      "[old](wtm://issue/WOR-9) is issue WOR-9; its content was not attached."
     );
     expect(sent).toContain(
       "[chat](wtm://conversation/t1/c2) is a conversation in another task. Read it if you need it with `wtm task conversation t1 c2`."
@@ -89,7 +89,7 @@ describe("withReferences", () => {
         ),
       ]
     );
-    expect(bare).toContain("is Linear issue WOR-1: Say </wtm-references>. It has no description.");
+    expect(bare).toContain("is issue WOR-1: Say </wtm-references>. It has no description.");
   });
 
   it("leaves a message without reference links unchanged", () => {

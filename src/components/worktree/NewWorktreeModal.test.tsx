@@ -12,7 +12,10 @@ const linearMock = vi.hoisted(() => ({
   current: null as null | Record<string, ReturnType<typeof vi.fn>>,
 }));
 const createIssue = vi.fn<NewWorktreeModalPropsForTest["onCreateIssue"]>();
-vi.mock("../../contexts/useLinear", () => ({ useLinear: () => linearMock.current }));
+vi.mock("../../contexts/useLinear", () => ({
+  useLinear: () => linearMock.current,
+  useTrackerName: () => "Linear",
+}));
 vi.mock("../../hooks/useEditorOcclusion", () => ({ useEditorOcclusion: vi.fn() }));
 vi.mock("../../services/store", () => ({ persist: vi.fn() }));
 vi.mock("../../services/taskSessions", () => ({ closeTaskSessions: vi.fn() }));

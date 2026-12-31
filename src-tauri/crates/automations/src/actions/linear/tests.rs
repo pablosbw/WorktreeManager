@@ -646,6 +646,11 @@ fn query_failures_never_carry_the_key() {
         ),
         (Ok(Some(BUNDLE)), "w2", "Workspace w2 has no Linear API key"),
         (Ok(Some(BUNDLE)), "w3", "Workspace w3 has no Linear API key"),
+        (
+            Ok(Some(r#"{"workspaces":{"w4":"pk_1_token"}}"#)),
+            "w4",
+            "Workspace w4 uses ClickUp; Linear automations need a Linear API key",
+        ),
     ] {
         let linear = GraphqlLinear::at(keychain(bundle), "http://127.0.0.1:9/graphql");
         assert_eq!(

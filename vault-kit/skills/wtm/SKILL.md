@@ -5,7 +5,7 @@ description: Use WorktreeManager (the `wtm` CLI) for every worktree, branch-per-
 
 # WorktreeManager
 
-WorktreeManager (WTM) owns worktrees. A **workspace** groups peer repositories; a **task** is one branch with one worktree per participating repository, optionally linked to a Linear issue, with a task log in the user's vault. The app only knows what goes through it, so worktrees made elsewhere are invisible to it and leak on deletion.
+WorktreeManager (WTM) owns worktrees. A **workspace** groups peer repositories; a **task** is one branch with one worktree per participating repository, optionally linked to a Linear issue or ClickUp task, with a task log in the user's vault. The app only knows what goes through it, so worktrees made elsewhere are invisible to it and leak on deletion.
 
 ## Prefer WTM over ad hoc worktrees
 
@@ -92,4 +92,5 @@ Match `git rev-parse --show-toplevel` against `members[].path` in `wtm task list
 - Never retry a mutation automatically after a disconnect or timeout: an accepted operation can still finish. Re-read `wtm task list` first.
 - `--force` discards uncommitted files; use it only when the user explicitly wants to lose local changes.
 - Deleting keeps Git branches and archives notes. Report `warnings` to the user; they are not failures.
-- The CLI never accepts or returns Linear credentials; never ask for them.
+- The CLI never accepts or returns Linear or ClickUp credentials; never ask for them.
+- A workspace whose key is ClickUp's uses the same `wtm linear` commands: issues are ClickUp tasks (`CU-86abc1`, a custom ID or a URL) and `team` is a List, by ID, name or whole path from `wtm linear teams`. Repeating `issue-create` there creates another task, so check before retrying. Projects only work with Linear.

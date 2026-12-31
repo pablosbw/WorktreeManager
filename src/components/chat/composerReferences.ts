@@ -36,7 +36,7 @@ export const REFERENCE_CHIP_CLASS =
 export const isReferenceUrl = (url: string | undefined) => !!url?.startsWith("wtm://");
 
 export const referenceKindLabel = (url: string) =>
-  url.startsWith("wtm://issue/") ? "Linear issue" : "Conversation in another task";
+  url.startsWith("wtm://issue/") ? "Issue" : "Conversation in another task";
 
 /** The identifier a `wtm://issue/<identifier>` link points to. */
 export const issueIdentifier = (url: string) => /^wtm:\/\/issue\/([^/?]+)$/.exec(url)?.[1] ?? null;
@@ -119,7 +119,7 @@ export const withReference = (references: ComposerReference[], added: ComposerRe
     : [...references, added];
 
 function issueContext(link: string, { identifier, title, status, description }: IssueReference) {
-  const heading = `${link} is Linear issue ${identifier}: ${title}${status ? ` (status: ${status})` : ""}.`;
+  const heading = `${link} is issue ${identifier}: ${title}${status ? ` (status: ${status})` : ""}.`;
   const body = description?.trim();
   if (!body) return `${heading} It has no description.`;
   const fence = fenceFor(body);
@@ -140,7 +140,7 @@ function addressContext(link: string, url: string) {
   const conversation = conversationTarget(url);
   if (conversation)
     return `${link} is a conversation in another task. ${readCommand(conversation.taskId, conversation.conversationId, conversation.agent)}`;
-  return `${link} is Linear issue ${issueIdentifier(url)}; its content was not attached.`;
+  return `${link} is issue ${issueIdentifier(url)}; its content was not attached.`;
 }
 
 /** What a sent message's context block said of each link, by address. */

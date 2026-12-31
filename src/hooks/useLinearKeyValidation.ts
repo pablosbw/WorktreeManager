@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import { validateLinearToken } from "../services/linear";
+import { validateTrackerKey } from "../services/issueTracker";
 
-/** Shared Linear API-key entry + validation state for the workspace add/edit modals. */
+/** Shared Linear or ClickUp API-key entry + validation state for the workspace add/edit modals. */
 export function useLinearKeyValidation() {
   const [linearKey, setLinearKeyState] = useState("");
   const [linearValid, setLinearValid] = useState(false);
@@ -21,7 +21,7 @@ export function useLinearKeyValidation() {
     setLinearError(null);
     setLinearValidating(true);
     try {
-      const result = await validateLinearToken(trimmed);
+      const result = await validateTrackerKey(trimmed);
       if (validatingKeyRef.current !== trimmed) return;
       setLinearValid(result.valid);
       setLinearUser(result.name ?? null);

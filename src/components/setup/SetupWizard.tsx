@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../ui/Button";
 import { TokenInput } from "./TokenInput";
-import { validateLinearToken } from "../../services/linear";
+import { validateTrackerKey } from "../../services/issueTracker";
 import { AppState } from "../../types";
 import logo from "../../assets/logo.png";
 
@@ -39,21 +39,21 @@ export function SetupWizard({ initialSetup, onComplete }: SetupWizardProps) {
         {/* Token input */}
         <div className="w-full space-y-6">
           <TokenInput
-            title="Connect Linear"
-            description="Enter your Linear API key to search issues and manage worktrees."
+            title="Connect Linear or ClickUp"
+            description="Enter your Linear API key, or your ClickUp token from Settings → Apps, to search issues and manage worktrees."
             linkUrl="https://linear.app/settings/account/security"
-            linkText="Generate API key"
+            linkText="Generate Linear API key"
             value={linearKey}
             onChange={setLinearKey}
             onValidate={async (key) => {
-              const result = await validateLinearToken(key);
+              const result = await validateTrackerKey(key);
               setLinearValid(result.valid);
               setLinearUser(result.name ?? null);
               return result;
             }}
             isValid={linearValid}
             validatedName={linearUser}
-            placeholder="lin_api_..."
+            placeholder="lin_api_... or pk_..."
           />
 
           <label className="flex items-start gap-2.5 cursor-pointer">
@@ -87,7 +87,7 @@ export function SetupWizard({ initialSetup, onComplete }: SetupWizardProps) {
         </div>
         {!linearValid && (
           <p className="text-xs text-text-muted text-center -mt-4">
-            You can configure Linear per-project later
+            You can configure Linear or ClickUp per workspace later
           </p>
         )}
       </div>

@@ -393,6 +393,64 @@ pub async fn github_pr_checks(repo_slug: String, pr_number: u32) -> Result<Githu
         .map_err(|_| "GitHub task failed".to_string())?
 }
 
+/// A PR as the frontend's `PullRequestInfo`.
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchPr {
+    url: String,
+    title: String,
+    state: String,
+    number: u32,
+    repo_slug: String,
+}
+
+fn list_branch_prs(repo_slug: &str, branch: &str, gh: GhRunner) -> Result<Vec<BranchPr>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Listed {
+        url: String,
+        title: String,
+        state: String,
+        number: u32,
+        is_draft: bool,
+    }
+
+    validate_repo(repo_slug)?;
+    if branch.is_empty() {
+        return Err("Invalid branch".into());
+    }
+    let repo = format!("github.com/{repo_slug}");
+    let head = format!("--head={branch}");
+    let fields = "url,title,state,number,isDraft";
+    let args = [
+        "pr", "list", "--repo", &repo, &head, "--state", "all", "--limit", "10", "--json", fields,
+    ];
+    let listed: Vec<Listed> =
+        serde_json::from_slice(&gh(&args, &[])?).map_err(|_| "Invalid GitHub response")?;
+    Ok(listed
+        .into_iter()
+        .map(|pr| BranchPr {
+            state: if pr.is_draft && pr.state == "OPEN" {
+                "draft".into()
+            } else {
+                pr.state.to_lowercase()
+            },
+            url: pr.url,
+            title: pr.title,
+            number: pr.number,
+            repo_slug: repo_slug.into(),
+        })
+        .collect())
+}
+
+/// The PRs opened from a branch, for issue trackers whose API does not link them.
+#[tauri::command]
+pub async fn github_branch_prs(repo_slug: String, branch: String) -> Result<Vec<BranchPr>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_branch_prs(&repo_slug, &branch, run_gh))
+        .await
+        .map_err(|_| "GitHub task failed".to_string())?
+}
+
 fn mark_ready(repo_slug: &str, pr_number: u32, gh: GhRunner) -> Result<(), String> {
     validate_repo(repo_slug)?;
     if pr_number == 0 {
@@ -437,6 +495,30 @@ mod tests {
         assert!(mark_ready("org/repo", 7, |_, _| Err("denied".into())).is_err());
         assert!(mark_ready("org/repo", 0, |_, _| Ok(Vec::new())).is_err());
         assert!(tauri::async_runtime::block_on(github_pr_ready("org/repo;bad".into(), 7)).is_err());
+    }
+
+    #[test]
+    fn lists_the_pull_requests_of_a_branch() {
+        let prs = list_branch_prs("org/repo", "CU-1-fix", |args, _| {
+            assert_eq!(args[..5], ["pr", "list", "--repo", "github.com/org/repo", "--head=CU-1-fix"]);
+            Ok(br#"[{"url":"u2","title":"Two","state":"OPEN","number":2,"isDraft":true},{"url":"u1","title":"One","state":"MERGED","number":1,"isDraft":false}]"#.to_vec())
+        })
+        .unwrap();
+        let states: Vec<_> = prs
+            .iter()
+            .map(|pr| (pr.number, pr.state.as_str()))
+            .collect();
+        assert_eq!(states, [(2, "draft"), (1, "merged")]);
+        assert_eq!(prs[0].repo_slug, "org/repo");
+    }
+
+    #[test]
+    fn a_branch_whose_pull_requests_cannot_be_listed_fails() {
+        assert!(list_branch_prs("org/repo", "", |_, _| Ok(Vec::new())).is_err());
+        assert!(list_branch_prs("org/repo", "b", |_, _| Err("denied".into())).is_err());
+        assert!(list_branch_prs("org/repo", "b", |_, _| Ok(b"bad".to_vec())).is_err());
+        let invalid = github_branch_prs("org/repo;bad".into(), "b".into());
+        assert!(tauri::async_runtime::block_on(invalid).is_err());
     }
 
     #[test]

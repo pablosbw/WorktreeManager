@@ -131,7 +131,8 @@ task rewind <id> <message> <conversation|code|both> [--tab <tab>] [--confirm <to
                                      pass as --confirm. The agent must be idle.
 task delete <id> <--keep-worktrees|--delete-worktrees> [--force] [--skip-teardown]
 linear issue-create --input <file|->  Creates a Linear issue assigned to you and prints
-                                     it with its branch name.
+                                     it with its branch name. Every linear command uses
+                                     ClickUp in a workspace that has a ClickUp key.
 linear issue-start <issue> --workspace <id>
                                      Moves an issue not started yet to In Progress.
 usage task <id>                      Tokens of the task's agents per model, what the cache
@@ -290,6 +291,9 @@ Optional: project (name, slug id, id or URL), milestone (needs project), state
 (team workflow state name), labels (names), priority (0 none, 1 urgent … 4 low),
 assignee ("me" by default, an email or display name, or null for nobody).
 Prints identifier, url and branchName; pass them to task create as linearIssue.
+In a ClickUp workspace, issues are tasks (CU-86abc1, a custom ID or a URL) and team is
+a List: its ID, name or whole path, as linear teams prints them. Repeating issue-create
+there creates another task. Projects and milestones only work with Linear.
 Project input: {"name":"Checkout v2","teams":["ENG"]}
 Optional: description (summary), content (Markdown), lead ("me", email or name),
 status (project status name, e.g. Planned), startDate and targetDate (YYYY-MM-DD).

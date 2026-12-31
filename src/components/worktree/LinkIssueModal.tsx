@@ -4,6 +4,7 @@ import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
 import { LinearIssuePicker } from "./LinearIssuePicker";
 import { Badge } from "../ui/Badge";
+import { useTrackerName } from "../../contexts/useLinear";
 
 export function LinkIssueModal({
   task,
@@ -16,6 +17,7 @@ export function LinkIssueModal({
   onLink: (taskId: string, issue: string) => Promise<Task>;
   onClose: () => void;
 }) {
+  const tracker = useTrackerName();
   const [selected, setSelected] = useState<LinearIssue | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +41,7 @@ export function LinkIssueModal({
   };
 
   return (
-    <Modal open onClose={close} title="Link Linear issue" wide={configured}>
+    <Modal open onClose={close} title={`Link ${tracker} issue`} wide={configured}>
       {configured ? (
         <div className="flex flex-col h-[60vh]">
           <LinearIssuePicker
@@ -88,7 +90,9 @@ export function LinkIssueModal({
           </LinearIssuePicker>
         </div>
       ) : (
-        <p className="p-6 text-sm text-text-secondary">Configure Linear in this workspace first.</p>
+        <p className="p-6 text-sm text-text-secondary">
+          Configure Linear or ClickUp in this workspace first.
+        </p>
       )}
     </Modal>
   );

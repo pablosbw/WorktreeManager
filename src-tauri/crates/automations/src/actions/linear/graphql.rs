@@ -276,8 +276,15 @@ impl GraphqlLinear {
             |message| ServiceError::new(Service::Linear, ServiceFailure::Unauthenticated, message);
         let bundle = (self.secrets)()?
             .ok_or_else(|| missing("Keychain holds no Linear credentials".into()))?;
-        workspace_key(&bundle, workspace_id)
-            .ok_or_else(|| missing(format!("Workspace {workspace_id} has no Linear API key")))
+        let key = workspace_key(&bundle, workspace_id)
+            .ok_or_else(|| missing(format!("Workspace {workspace_id} has no Linear API key")))?;
+        // A workspace on ClickUp keeps its token in the same place, and Linear must never get it.
+        if key.trim().starts_with("pk_") {
+            return Err(missing(format!(
+                "Workspace {workspace_id} uses ClickUp; Linear automations need a Linear API key"
+            )));
+        }
+        Ok(key)
     }
 
     fn page(&self, key: &str, filter: &Value, after: Option<&str>) -> Result<Page, ServiceError> {

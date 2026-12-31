@@ -9,7 +9,7 @@ import { taskTransitionName } from "../../services/taskTransition";
 import { PullRequestLinks } from "../worktree/PullRequestLinks";
 import { EditableTaskTitle } from "./EditableTaskTitle";
 import { MiddleTruncate } from "../ui/MiddleTruncate";
-import { linearIssueUrl } from "../../utils";
+import { isClickUpOrg, linearIssueUrl } from "../../utils";
 import { TokenUsageDialog, TokenUsageScope } from "../usage/TokenUsageDialog";
 import { TokenUsageReader } from "../../services/tokenUsage";
 
@@ -66,6 +66,7 @@ export function TaskHeader({
   startButtons,
 }: TaskHeaderProps) {
   const [linkError, setLinkError] = useState<string | null>(null);
+  const tracker = isClickUpOrg(linearOrgUrlKey) ? "ClickUp" : "Linear";
   const issueUrl = task.linearIssueIdentifier
     ? linearIssueUrl(task.linearIssueIdentifier, linearOrgUrlKey)
     : null;
@@ -73,7 +74,7 @@ export function TaskHeader({
     event.preventDefault();
     if (!issueUrl) return;
     setLinkError(null);
-    openUrl(issueUrl).catch(() => setLinkError("Could not open Linear"));
+    openUrl(issueUrl).catch(() => setLinkError(`Could not open ${tracker}`));
   };
   const [showingUsage, setShowingUsage] = useState(false);
   const status = statusLabel[sessionStatus.kind];
@@ -114,7 +115,7 @@ export function TaskHeader({
         {issueUrl && (
           <a
             href={issueUrl}
-            title="Open Linear issue"
+            title={`Open ${tracker} issue`}
             onClick={openIssue}
             onAuxClick={(event) => {
               if (event.button === 1) openIssue(event);

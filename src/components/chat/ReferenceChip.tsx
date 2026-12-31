@@ -11,18 +11,21 @@ import {
 } from "./composerReferences";
 import { useTaskConversations } from "./taskConversationContext";
 import { useLinearOrgUrlKey } from "../../contexts/useWorkspaceTasks";
-import { linearIssueUrl } from "../../utils";
+import { isClickUpOrg, linearIssueUrl } from "../../utils";
 
-/** A `wtm://` reference as the composer and the chat show it: a conversation's opens it, an issue's opens it in Linear. */
+/** A `wtm://` reference as the composer and the chat show it: a conversation's opens it, an issue's opens it in its tracker. */
 export function ReferenceChip({ url, children }: { url: string; children: ReactNode }) {
   const conversations = useTaskConversations();
   const orgUrlKey = useLinearOrgUrlKey();
+  const tracker = isClickUpOrg(orgUrlKey) ? "ClickUp" : "Linear";
   const [openError, setOpenError] = useState<string | null>(null);
   const target = conversationTarget(url);
   const issue = issueIdentifier(url);
   const content = (
     <>
-      {issue && <LinearLogo size="0.75rem" className="shrink-0" aria-hidden="true" />}
+      {issue && tracker === "Linear" && (
+        <LinearLogo size="0.75rem" className="shrink-0" aria-hidden="true" />
+      )}
       {target?.agent && (
         <AgentIcon
           agent={target.agent}
@@ -38,11 +41,11 @@ export function ReferenceChip({ url, children }: { url: string; children: ReactN
       ? { title: "Open conversation", run: () => void conversations.open(target) }
       : issue
         ? {
-            title: "Open in Linear",
+            title: `Open in ${tracker}`,
             run: () =>
               void openUrl(linearIssueUrl(issue, orgUrlKey)).then(
                 () => setOpenError(null),
-                () => setOpenError("Could not open Linear")
+                () => setOpenError(`Could not open ${tracker}`)
               ),
           }
         : null;

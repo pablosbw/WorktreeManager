@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, ReactNode, KeyboardEvent } from "react";
 import { LinearIssue } from "../../types";
-import { useLinear } from "../../contexts/useLinear";
+import { useLinear, useTrackerName } from "../../contexts/useLinear";
 import { matchIssues } from "../../services/linear";
 import { useDebounce } from "../../hooks/useDebounce";
 import { Badge } from "../ui/Badge";
@@ -29,6 +29,7 @@ export function LinearIssuePicker({
   children?: ReactNode;
 }) {
   const linear = useLinear();
+  const tracker = useTrackerName();
   const [query, setQuery] = useState("");
   const [cachedIssues, setCachedIssues] = useState<LinearIssue[]>([]);
   const [remoteResults, setRemoteResults] = useState<LinearIssue[]>([]);
@@ -137,7 +138,7 @@ export function LinearIssuePicker({
           <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
           <input
             className="w-full pl-9 pr-3 py-2 rounded-lg border border-border bg-bg-tertiary text-sm text-text-primary placeholder:text-text-muted outline-none focus:border-accent transition-colors"
-            aria-label="Search Linear issues"
+            aria-label={`Search ${tracker} issues`}
             placeholder="Search by issue ID, title, project, or description..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}

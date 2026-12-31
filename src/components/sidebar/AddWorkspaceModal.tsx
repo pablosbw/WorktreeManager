@@ -78,7 +78,7 @@ export function AddWorkspaceModal({
       }
     }
     if (linear.linearKey.trim() && !linear.linearValid) {
-      setError("Validate the Linear API key before saving");
+      setError("Validate the API key before saving");
       return;
     }
     setSaving(true);

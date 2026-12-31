@@ -22,6 +22,16 @@ interface LinearFailureDetails {
 /** No usable answer came back: the network, a timeout or a body cut short. */
 export class UnreachableError extends Error {}
 
+/** What ClickUp answered, or its absence, in the terms of Linear's failures. */
+export class ClickUpError extends Error {
+  readonly failure: LinearFailure;
+
+  constructor(message: string, failure: LinearFailure) {
+    super(message);
+    this.failure = failure;
+  }
+}
+
 function unreachable(error: unknown): UnreachableError {
   if (error instanceof UnreachableError) return error;
   const cause = error instanceof Error ? error.message : String(error);
@@ -64,9 +74,13 @@ function failureOf(error: LinearError): LinearFailure {
   return (error.type && FAILURES[error.type]) || "other";
 }
 
-/** What kind of failure Linear's answer, or its absence, is; undefined when it is not Linear's. */
+/**
+ * What kind of failure the issue tracker's answer, or its absence, is; undefined when it is not the
+ * tracker's. The Rust side calls a workspace's tracker "linear", ClickUp included.
+ */
 export function linearFailureOf(error: unknown): LinearFailureDetails | undefined {
   if (error instanceof UnreachableError) return { service: "linear", failure: "transient" };
+  if (error instanceof ClickUpError) return { service: "linear", failure: error.failure };
   if (!(error instanceof LinearError)) return undefined;
   const failure = failureOf(error);
   const retryAfter = error instanceof RatelimitedLinearError ? error.retryAfter : undefined;

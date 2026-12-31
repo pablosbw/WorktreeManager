@@ -24,14 +24,9 @@ import {
 } from "../types";
 import { isAbsolutePath, joinPath } from "../platform";
 import { compareTaskPins, linearIssueUrl } from "../utils";
-import {
-  IssueCreateInput,
-  LinearService,
-  MarkedIssueInput,
-  NewIssueInput,
-  ProjectCreateInput,
-} from "./linear";
+import { IssueCreateInput, MarkedIssueInput, NewIssueInput, ProjectCreateInput } from "./linear";
 import { linearFailureOf } from "./linearFailure";
+import { issueTracker } from "./issueTracker";
 import { taskLinearStore } from "./taskLinear";
 import { canAutoShelve } from "./taskShelf";
 import { emitAppEvent, taskAppEvent } from "./automationEvents";
@@ -471,6 +466,7 @@ export class Operations {
           "The pull request is no longer linked to this task."
         );
       }
+      taskLinearStore.track([task]);
       const info = await taskLinearStore.refreshIssues(workspace, [task.linearIssueId], true);
       const linked = info[task.linearIssueId]?.prs ?? [];
       if (
@@ -508,6 +504,7 @@ export class Operations {
     const task = this.liveTask(taskId);
     const workspace = this.workspace(task.workspaceId);
     const wanted = url.replace(/\/+$/, "").toLowerCase();
+    taskLinearStore.track([task]);
     const info = task.linearIssueId
       ? await linearFailure(taskLinearStore.refreshIssues(workspace, [task.linearIssueId], true))
       : {};
@@ -1740,13 +1737,15 @@ export class Operations {
         return { apiKey: this.linearKey(task.workspaceId) };
       });
       if (linked) return linked;
-      const issue = await new LinearService(apiKey).getIssue(wanted).catch((error: unknown) => {
-        throw new OperationError(
-          "linear_issue_unavailable",
-          "Could not load the Linear issue. Check the issue ID, workspace credentials, and connection.",
-          linearFailureOf(error)
-        );
-      });
+      const issue = await issueTracker(apiKey)
+        .getIssue(wanted)
+        .catch((error: unknown) => {
+          throw new OperationError(
+            "linear_issue_unavailable",
+            "Could not load the Linear issue. Check the issue ID, workspace credentials, and connection.",
+            linearFailureOf(error)
+          );
+        });
       return this.enqueue(async () => {
         const task = this.liveTask(id);
         const updated = {
@@ -1769,13 +1768,13 @@ export class Operations {
     if (!linearApiKey)
       throw new OperationError(
         "linear_not_configured",
-        "Configure Linear in this workspace first."
+        "Configure Linear or ClickUp in this workspace first."
       );
     return linearApiKey;
   }
 
   private linear(workspaceId: string) {
-    return new LinearService(this.linearKey(workspaceId));
+    return issueTracker(this.linearKey(workspaceId));
   }
 
   /** Creates an issue; repeating the call with the same `id` returns the one it created. */
@@ -2047,12 +2046,14 @@ export class Operations {
         return { task, issueId: task.linearIssueId, apiKey: this.linearKey(task.workspaceId) };
       });
       if (!issueId) return task;
-      await new LinearService(apiKey).updateIssueTitle(issueId, trimmed).catch(() => {
-        throw new OperationError(
-          "linear_update_failed",
-          "Could not rename the Linear issue. Check the workspace credentials and connection."
-        );
-      });
+      await issueTracker(apiKey)
+        .updateIssueTitle(issueId, trimmed)
+        .catch(() => {
+          throw new OperationError(
+            "linear_update_failed",
+            "Could not rename the Linear issue. Check the workspace credentials and connection."
+          );
+        });
       return this.enqueue(async () => {
         const updated = { ...this.task(id), linearIssueTitle: trimmed };
         await this.write({ tasks: replaceTask(this.getState().tasks, updated) });

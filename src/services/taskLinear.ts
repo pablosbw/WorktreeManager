@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IssueLinearInfo, PullRequestInfo, Task, TaskMember, Workspace } from "../types";
 import { githubSlugFromRemote } from "../utils";
-import { refreshGithubPrs } from "./github";
+import { branchPrs, refreshGithubPrs } from "./github";
 import { reportPrChanges, TaskPrs } from "./automationEvents";
-import { LinearService } from "./linear";
+import { isClickUpKey, issueTracker } from "./issueTracker";
 
 export const LINEAR_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 /** Each batch is its own request, so one that fails does not discard the others. */
@@ -20,6 +20,7 @@ export interface TaskLinearPorts {
     fetchIssueLinearInfoBatch: (issueIds: string[]) => Promise<LinearInfo>;
   };
   resolveSlug: (localPath: string) => Promise<string | null>;
+  branchPrs?: (repoSlug: string, branch: string) => Promise<PullRequestInfo[]>;
   refreshPrs: (prs: PullRequestInfo[], force: boolean) => Promise<void>;
   reportPrs: (taskPrs: TaskPrs[]) => void;
 }
@@ -55,6 +56,8 @@ export function groupTaskPrs(
 
 export class TaskLinearStore {
   private accounts = new Map<string, Account>();
+  /** The worktrees of the tasks linked to each issue, for trackers that do not know their PRs. */
+  private worktrees = new Map<string, Map<string, TaskMember[]>>();
   private slugs = new Map<string, string | null>();
   private slugRequests = new Map<string, Promise<string | null>>();
   private listeners = new Set<() => void>();
@@ -145,6 +148,36 @@ export class TaskLinearStore {
     return request;
   }
 
+  /** Remembers which branches hold an issue's work. */
+  track(tasks: Task[]) {
+    for (const { id, linearIssueId, members } of tasks) {
+      if (!linearIssueId) continue;
+      const linked = this.worktrees.get(linearIssueId) ?? new Map<string, TaskMember[]>();
+      this.worktrees.set(linearIssueId, linked.set(id, members));
+    }
+  }
+
+  /** ClickUp's API does not say which PRs a task has, so they come from its branches. */
+  private async withBranchPrs(info: LinearInfo): Promise<LinearInfo> {
+    const { branchPrs } = this.ports;
+    if (!branchPrs) return info;
+    const entries = await Promise.all(
+      Object.entries(info).map(async ([issueId, issue]) => {
+        const members = [...(this.worktrees.get(issueId)?.values() ?? [])].flat();
+        const found = await Promise.all(
+          members.map(async ({ localPath, branchName }) => {
+            const slug = await this.resolveSlug(localPath);
+            return slug ? branchPrs(slug, branchName).catch(() => []) : [];
+          })
+        );
+        const prs = new Map([...issue.prs, ...found.flat()].map((pr) => [pr.url, pr]));
+        const linked: IssueLinearInfo = { ...issue, prs: [...prs.values()] };
+        return [issueId, linked] as const;
+      })
+    );
+    return Object.fromEntries(entries);
+  }
+
   private account(apiKey: string) {
     let account = this.accounts.get(apiKey);
     if (!account) {
@@ -185,7 +218,10 @@ export class TaskLinearStore {
         const promise = Promise.resolve().then(async () => {
           account.batch = undefined;
           try {
-            const info = await this.ports.linear(apiKey).fetchIssueLinearInfoBatch([...batchIds]);
+            const fetched = await this.ports
+              .linear(apiKey)
+              .fetchIssueLinearInfoBatch([...batchIds]);
+            const info = isClickUpKey(apiKey) ? await this.withBranchPrs(fetched) : fetched;
             if (this.accounts.get(apiKey) !== account) return {};
             account.info = { ...account.info, ...info };
             for (const issueId of batchIds) account.fetchedAt.set(issueId, Date.now());
@@ -208,6 +244,7 @@ export class TaskLinearStore {
 
   async refreshWorkspace(workspace: Workspace, tasks: Task[], force = false) {
     const linked = tasks.filter((task) => task.workspaceId === workspace.id && task.linearIssueId);
+    this.track(linked);
     try {
       return await this.refreshIssues(
         workspace,
@@ -268,6 +305,7 @@ export class TaskLinearStore {
 
   reset() {
     this.accounts.clear();
+    this.worktrees.clear();
     this.slugs.clear();
     this.slugRequests.clear();
     this.publish();
@@ -275,7 +313,8 @@ export class TaskLinearStore {
 }
 
 export const taskLinearStore = new TaskLinearStore({
-  linear: (apiKey) => new LinearService(apiKey),
+  linear: issueTracker,
+  branchPrs,
   resolveSlug: async (localPath) =>
     githubSlugFromRemote(await invoke<string>("git_remote_url", { repoPath: localPath })),
   refreshPrs: refreshGithubPrs,

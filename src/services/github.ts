@@ -170,6 +170,11 @@ export function resetGithubCache() {
   publish({});
 }
 
+/** The PRs opened from a branch, newest first. */
+export function branchPrs(repoSlug: string, branch: string): Promise<PullRequestInfo[]> {
+  return invoke<PullRequestInfo[]>("github_branch_prs", { repoSlug, branch });
+}
+
 export function fetchGithubPrChecks(pr: PullRequestInfo): Promise<GithubPrChecks> {
   return invoke<GithubPrChecks>("github_pr_checks", {
     repoSlug: pr.repoSlug.toLowerCase(),

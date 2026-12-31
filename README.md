@@ -2,10 +2,10 @@
 
 ![WorktreeManager logo](assets/logo.png)
 
-A macOS app for managing Git worktrees and Linear issues, built with Tauri, React, and TypeScript.
+A macOS app for managing Git worktrees and Linear or ClickUp issues, built with Tauri, React, and TypeScript.
 
 - Group local repositories into workspaces; create a task with one worktree per repository.
-- Create branches from Linear issues and track Git status and linked PRs.
+- Create branches from Linear issues or ClickUp tasks and track Git status and linked PRs.
 - Snooze tasks until a date, and move finished ones (issue done, PRs merged or closed, or inactive) to a collapsed Finished section; optionally delete tasks left there for a set number of days.
 - Open tasks in Cursor or Zed, or use VSCode, Claude Code, Codex and OpenCode inside the app.
 - Use an independent VSCode editor inside the app per task (macOS 14+ or Windows x64).
@@ -23,11 +23,18 @@ You can also launch from Spotlight. The app offers updates automatically; `brew 
 
 The app is not notarized. Homebrew handles download quarantine; for a direct download, right-click the app and choose **Open** on first launch.
 
-On first launch, configure Linear with a [personal API key](https://linear.app/settings/api), then add a workspace with your local repositories. Each repository has a configurable worktree directory, defaulting to `~/Documents/.worktreemanager/worktrees/<repo-name-slug>`.
+On first launch, configure Linear with a [personal API key](https://linear.app/settings/api) or ClickUp with a [personal token](https://app.clickup.com/settings/apps), which starts with `pk_`, then add a workspace with your local repositories. Each repository has a configurable worktree directory, defaulting to `~/Documents/.worktreemanager/worktrees/<repo-name-slug>`.
 
 ## Local CLI
 
-Homebrew installs `wtm` alongside the app. Run `wtm` to open it and `wtm --help` for commands, JSON inputs, and examples. Commands operate on the running app after it finishes loading. Manage Linear credentials in the UI; the CLI never accepts or returns them.
+Homebrew installs `wtm` alongside the app. Run `wtm` to open it and `wtm --help` for commands, JSON inputs, and examples. Commands operate on the running app after it finishes loading. Manage Linear and ClickUp credentials in the UI; the CLI never accepts or returns them.
+
+Each workspace uses the tracker its key belongs to, and the `wtm linear` commands work with both. With ClickUp:
+
+- Lists take the place of teams, and new tasks go to the List you choose.
+- Searching covers the 300 most recently updated open tasks of each ClickUp Workspace. Paste a task's ID or URL to find any other.
+- Linked PRs are the ones opened from the task's branches, read with the [GitHub CLI](https://cli.github.com), and those whose URL is in the ClickUp task's description.
+- Projects and the automations that publish issues only work with Linear.
 
 Task setup copies configured editor/environment files from the source repository and runs its dependency setup; it can require network access. It does not transfer another task's code or sessions. If creation or deletion fails, inspect the reported partial results before retrying.
 

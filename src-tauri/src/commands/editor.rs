@@ -230,10 +230,13 @@ pub fn check_app_installed(editor: String) -> Result<bool, String> {
     }
 }
 
+const VSCODE_APP: &str = "Visual Studio Code";
+
 /// The command-line launcher a Windows GUI editor installs on `PATH`.
 #[cfg(windows)]
 fn windows_cli(app_name: &str) -> &str {
     match app_name {
+        VSCODE_APP => "code",
         "Cursor" => "cursor",
         "Zed" => "zed",
         "Obsidian" => "obsidian",

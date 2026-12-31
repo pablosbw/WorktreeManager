@@ -112,6 +112,7 @@ pub fn run() {
                 commands::github::github_pr_status_batch,
                 commands::github::github_pr_checks,
                 commands::github::github_pr_ready,
+                commands::github::github_branch_prs,
                 commands::vault_agents::sync_vault_agent,
                 commands::vault_agents::probe_vault_agent,
                 commands::task_data::forget_task_data,

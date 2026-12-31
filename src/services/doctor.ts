@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IS_WINDOWS } from "../platform";
 import { EditorApp, EDITOR_REQUIREMENTS } from "../types";
-import { validateLinearToken } from "./linear";
+import { isClickUpKey, validateTrackerKey } from "./issueTracker";
 import { editorProbe, EditorRuntime } from "./codeEditor";
 import { VaultAgent, VAULT_AGENT_LABELS } from "./vault";
 
@@ -262,7 +262,7 @@ const LINEAR_REASON =
 
 interface DoctorDeps {
   probe: (input: { clis: string[]; apps: string[]; repoPaths: string[] }) => Promise<ProbeReport>;
-  validateKey: typeof validateLinearToken;
+  validateKey: typeof validateTrackerKey;
   online: () => boolean;
   editorProbe: () => Promise<EditorRuntime>;
   vaultAgentProbe: (
@@ -273,7 +273,7 @@ interface DoctorDeps {
 
 const defaultDeps: DoctorDeps = {
   probe: (input) => invoke<ProbeReport>("doctor_probe", input),
-  validateKey: validateLinearToken,
+  validateKey: validateTrackerKey,
   online: () => navigator.onLine,
   editorProbe,
   vaultAgentProbe: (agent, vaultPath) => invoke("probe_vault_agent", { agent, vaultPath }),
@@ -500,12 +500,14 @@ async function checkLinearKeys(
 ): Promise<DependencyCheck | null> {
   if (sources.length === 0) return null;
 
+  const clickUp = sources.some((s) => isClickUpKey(s.key));
+  const linear = !clickUp || sources.some((s) => s.key?.trim() && !isClickUpKey(s.key));
   const base = {
     id: LINEAR_CHECK_ID,
     scope: "app" as const,
-    label: "Linear API key",
+    label: `${[linear && "Linear", clickUp && "ClickUp"].filter(Boolean).join(" and ")} API key`,
     reason: LINEAR_REASON,
-    url: "https://linear.app/settings/api",
+    url: linear ? "https://linear.app/settings/api" : "https://app.clickup.com/settings/apps",
   };
 
   const unset = sources.filter((s) => !s.key?.trim()).map((s) => s.label);

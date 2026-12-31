@@ -287,3 +287,39 @@ it("asks GitHub once per cycle for the PRs of every workspace, repeating none", 
   });
   stop();
 });
+
+describe("pull requests by branch", () => {
+  const branchPr = { ...pr, number: 13, url: "https://github.com/org/web/pull/13" };
+
+  function branchFixture() {
+    const ports = fixture();
+    const branchPrs = vi.fn(async (slug: string) => {
+      if (slug === "org/api") throw new Error("denied");
+      return [pr, branchPr];
+    });
+    const { linear, resolveSlug, refreshPrs, reportPrs } = ports;
+    const store = new TaskLinearStore({ linear, resolveSlug, refreshPrs, reportPrs, branchPrs });
+    return { store, branchPrs };
+  }
+  const linked = { ...task, members: [member("web"), member("api"), member("gitlab")] };
+
+  it("adds the ones of a ClickUp task's branches, whatever fails", async () => {
+    const { store, branchPrs } = branchFixture();
+    store.track([linked]);
+    const clickUp = { ...workspace, linearApiKey: "pk_1" };
+    const result = await store.refreshIssues(clickUp, ["i1", "i2"]);
+    expect(branchPrs.mock.calls).toEqual([
+      ["org/web", "feature"],
+      ["org/api", "feature"],
+    ]);
+    expect(result.i1.prs.map(({ number }) => number)).toEqual([12, 13]);
+    expect(result.i2.prs).toEqual([pr]);
+  });
+
+  it("leaves Linear's issues with the ones Linear knows", async () => {
+    const { store, branchPrs } = branchFixture();
+    store.track([linked]);
+    expect((await store.refreshIssues(workspace, ["i1"])).i1.prs).toEqual([pr]);
+    expect(branchPrs).not.toHaveBeenCalled();
+  });
+});

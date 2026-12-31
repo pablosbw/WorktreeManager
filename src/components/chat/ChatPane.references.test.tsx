@@ -420,7 +420,7 @@ describe("Linear issue references", () => {
           "<wtm_references>",
           "The wtm:// links above reference context from WorktreeManager.",
           "",
-          "[WOR-1 Fix the login](wtm://issue/WOR-1) is Linear issue WOR-1: Fix the login (status: Todo).",
+          "[WOR-1 Fix the login](wtm://issue/WOR-1) is issue WOR-1: Fix the login (status: Todo).",
           "```markdown",
           "Users get logged out.",
           "```",
@@ -445,7 +445,7 @@ describe("Linear issue references", () => {
     await typeInto(box, composerText(box).replace("[WOR-1 Fix the login](wtm://issue/WOR-1) ", ""));
     await waitFor(() => expect(chips(box)).toEqual(["WOR-2 Log rotation"]));
     fireEvent.keyDown(box, { key: "Enter" });
-    await waitFor(() => expect(sentText()).toMatch(/is Linear issue WOR-2: Log rotation/));
+    await waitFor(() => expect(sentText()).toMatch(/is issue WOR-2: Log rotation/));
     expect(sentText()).not.toContain("WOR-1");
   });
 
@@ -508,7 +508,7 @@ describe("Linear issue references", () => {
     );
     const box = await readyComposer();
     await typeInto(box, "#");
-    expect(await screen.findByText("Couldn't load issues from Linear")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load issues")).toBeInTheDocument();
   });
 
   it("tells when searching Linear fails", async () => {
@@ -518,7 +518,7 @@ describe("Linear issue references", () => {
     );
     const box = await readyComposer();
     await typeInto(box, "#login");
-    expect(await screen.findByText("Couldn't load issues from Linear")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load issues")).toBeInTheDocument();
   });
 
   it("leaves # as text without a Linear connection", async () => {

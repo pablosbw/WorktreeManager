@@ -83,6 +83,28 @@ fn remove_replaced_except(root: &Path, keep: &[PathBuf], running: &str) -> Resul
         .try_for_each(|path| remove_directory(&path))
 }
 
+/// The programs running, by path: the editor runs its own copy of Node from its runtime.
+#[cfg(windows)]
+fn running_commands() -> Result<String, String> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    let programs = system
+        .processes()
+        .values()
+        .filter_map(|process| process.exe());
+    let paths: Vec<_> = programs.map(|path| path.to_string_lossy()).collect();
+    if paths.is_empty() {
+        return Err("Cannot list the running processes".into());
+    }
+    Ok(paths.join("\n"))
+}
+
+#[cfg(not(windows))]
 fn running_commands() -> Result<String, String> {
     let output = Command::new("/bin/ps")
         .args(["-axww", "-o", "command="])
