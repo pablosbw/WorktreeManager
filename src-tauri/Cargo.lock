@@ -6725,7 +6725,7 @@ dependencies = [
 
 [[package]]
 name = "worktree-manager"
-version = "0.54.0"
+version = "0.55.0"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -6759,6 +6759,7 @@ dependencies = [
  "tokio",
  "toml 0.9.12+spec-1.1.0",
  "uuid",
+ "webview2-com",
  "windows",
  "windows-sys 0.61.2",
  "wtm-automations",

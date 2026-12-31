@@ -20,7 +20,7 @@ pub fn canonical_folders(folders: Vec<String>) -> Result<Vec<PathBuf>, String> {
     folders
         .into_iter()
         .map(|folder| {
-            let path = fs::canonicalize(&folder)
+            let path = crate::platform::canonicalize(Path::new(&folder))
                 .map_err(|error| format!("Cannot open {folder}: {error}"))?;
             if !path.is_dir() {
                 return Err(format!("Not a folder: {folder}"));
@@ -28,6 +28,38 @@ pub fn canonical_folders(folders: Vec<String>) -> Result<Vec<PathBuf>, String> {
             Ok(path)
         })
         .collect()
+}
+
+/// A path as VS Code names it on the editor's server (a `vscode-remote` URI's path): the path
+/// itself, or for a Windows path `C:\dir` the form VS Code gives remote Windows paths, `/c:/dir`.
+pub fn server_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let bytes = text.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":\\" {
+        let drive = bytes[0].to_ascii_lowercase() as char;
+        return format!("/{drive}{}", text[1..].replace('\\', "/"));
+    }
+    text.into_owned()
+}
+
+/// The local path a [`server_path`] names.
+pub fn local_path(value: &str) -> PathBuf {
+    local_path_on(value, cfg!(windows))
+}
+
+/// `/c:/dir` is `C:\dir` on Windows; elsewhere every value is already a local path.
+fn local_path_on(value: &str, windows: bool) -> PathBuf {
+    let bytes = value.as_bytes();
+    let drive = bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic();
+    if windows && drive && bytes[2] == b':' && (bytes.len() == 3 || bytes[3] == b'/') {
+        let letter = bytes[1].to_ascii_uppercase() as char;
+        let rest = value[3..].replace('/', "\\");
+        return PathBuf::from(format!(
+            "{letter}:{}",
+            if rest.is_empty() { "\\" } else { &rest }
+        ));
+    }
+    PathBuf::from(value)
 }
 
 pub fn prepare(root: &Path, workspace_id: &str) -> Result<Profile, String> {
@@ -51,9 +83,9 @@ pub fn prepare(root: &Path, workspace_id: &str) -> Result<Profile, String> {
         write_new(&source, content.as_bytes(), false)?;
         let target = user.join(name);
         if !target.try_exists().map_err(|error| error.to_string())? {
-            crate::platform::symlink(&source, &target).map_err(|error| error.to_string())?;
+            crate::platform::shared_link(&source, &target).map_err(|error| error.to_string())?;
         }
-        if fs::canonicalize(&target).ok() != fs::canonicalize(&source).ok() {
+        if !crate::platform::same_file(&target, &source) {
             return Err(format!(
                 "Shared preferences were replaced at {}. Restore the link before reopening.",
                 target.display()
@@ -86,8 +118,42 @@ pub fn prepare(root: &Path, workspace_id: &str) -> Result<Profile, String> {
     })
 }
 
+fn session_directory(root: &Path, task_id: &str) -> PathBuf {
+    root.join("sessions").join(key(task_id))
+}
+
+/// Removes a task's workspace file and what the editor and its extensions stored for it in the
+/// server its workspace shares.
+pub fn forget_task(root: &Path, task_id: &str) -> Result<(), String> {
+    let session = format!("/sessions/{}/", key(task_id));
+    subfolders(&root.join("workspaces"))
+        .flat_map(|server| subfolders(&server.join("data/User/workspaceStorage")))
+        .filter(|storage| {
+            fs::read_to_string(storage.join("meta.json")).is_ok_and(|meta| meta.contains(&session))
+        })
+        .chain([session_directory(root, task_id)])
+        .try_for_each(|directory| remove_directory(&directory))
+}
+
+fn subfolders(directory: &Path) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+}
+
+pub fn remove_directory(directory: &Path) -> Result<(), String> {
+    match fs::remove_dir_all(directory) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("Cannot remove {}: {error}", directory.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn task_workspace(root: &Path, task_id: &str, folders: &[PathBuf]) -> Result<PathBuf, String> {
-    let directory = root.join("sessions").join(key(task_id));
+    let directory = session_directory(root, task_id);
     fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let workspace = directory.join("task.code-workspace");
     let document =
@@ -136,6 +202,27 @@ fn replace_file(path: &Path, content: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_paths_round_trip_through_vs_code_server_paths() {
+        assert_eq!(
+            server_path(Path::new(r"C:\Users\me\task.code-workspace")),
+            "/c:/Users/me/task.code-workspace"
+        );
+        assert_eq!(server_path(Path::new("/repos/a")), "/repos/a");
+        assert_eq!(server_path(Path::new("C:relative")), "C:relative");
+        assert_eq!(
+            local_path_on("/c:/Users/me", true),
+            PathBuf::from(r"C:\Users\me")
+        );
+        assert_eq!(local_path_on("/c:", true), PathBuf::from(r"C:\"));
+        assert_eq!(
+            local_path_on("/c:/Users", false),
+            PathBuf::from("/c:/Users")
+        );
+        assert_eq!(local_path_on("/cd/Users", true), PathBuf::from("/cd/Users"));
+        assert_eq!(local_path("/repos/a"), PathBuf::from("/repos/a"));
+    }
 
     #[test]
     fn workspace_profiles_share_preferences_and_keep_separate_global_state() {
@@ -188,6 +275,34 @@ mod tests {
             document
         );
         assert!(task_workspace(&root, "a", &["/other".into()]).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_task_leaves_no_editor_data_and_the_others_keep_theirs() {
+        let root = std::env::temp_dir().join(random_id().unwrap());
+        let storage = root.join("workspaces/shared/data/User/workspaceStorage");
+        let open = |task: &str| {
+            let workspace = task_workspace(&root, task, &["/a".into()]).unwrap();
+            let stored = storage.join(task);
+            fs::create_dir_all(&stored).unwrap();
+            let meta =
+                json!({"configuration": format!("vscode-remote://host{}", workspace.display())});
+            fs::write(stored.join("meta.json"), meta.to_string()).unwrap();
+            (workspace, stored)
+        };
+        let (deleted, kept) = (open("a"), open("b"));
+        fs::create_dir_all(storage.join("unknown")).unwrap();
+        forget_task(&root, "a").unwrap();
+        forget_task(&root, "a").unwrap();
+        assert!(!deleted.0.parent().unwrap().exists() && !deleted.1.exists());
+        assert!(kept.0.exists() && kept.1.exists() && storage.join("unknown").exists());
+
+        let session = session_directory(&root, "a");
+        fs::write(&session, "").unwrap();
+        assert!(forget_task(&root, "a")
+            .unwrap_err()
+            .contains("Cannot remove"));
         fs::remove_dir_all(root).unwrap();
     }
 

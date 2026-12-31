@@ -10,7 +10,7 @@ Element.prototype.scrollIntoView = vi.fn();
 const { fetchSuggestedIssues } = vi.hoisted(() => ({ fetchSuggestedIssues: vi.fn() }));
 vi.mock("../../contexts/useLinear", () => {
   const service = { fetchSuggestedIssues };
-  return { useLinear: () => service };
+  return { useLinear: () => service, useTrackerName: () => "Linear" };
 });
 const issue: LinearIssue = {
   id: "issue",
@@ -53,7 +53,9 @@ describe("LinkIssueModal", () => {
 
   it("explains missing configuration and prevents submission", () => {
     render(<LinkIssueModal task={task} configured={false} onLink={vi.fn()} onClose={vi.fn()} />);
-    expect(screen.getByText("Configure Linear in this workspace first.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Configure Linear or ClickUp in this workspace first.")
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Link issue" })).not.toBeInTheDocument();
   });
 });

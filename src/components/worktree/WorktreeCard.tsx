@@ -24,6 +24,7 @@ import {
 import { PullRequestLinks } from "./PullRequestLinks";
 import { TaskTags } from "./TaskTags";
 import { runTaskAction, TaskActionId } from "../../services/taskActions";
+import { useTrackerName } from "../../contexts/useLinear";
 import { groupTaskPrs } from "../../services/taskLinear";
 import { openCreatePr } from "../../services/pullRequest";
 import { sortByName, startOfLocalDay, timeAgo } from "../../utils";
@@ -130,6 +131,7 @@ export const WorktreeCard = memo(function WorktreeCard({
   requestDelete,
   snoozed = false,
 }: WorktreeCardProps) {
+  const tracker = useTrackerName();
   const onToast = actions.toast;
   const onOpenError = actions.reportError;
   const onRename =
@@ -293,13 +295,13 @@ export const WorktreeCard = memo(function WorktreeCard({
                   data-task-part="identifier"
                   onClick={(event) => runActionFromClick(event, "open-linear")}
                   className="text-xs font-mono text-accent hover:text-accent-hover transition-colors cursor-pointer"
-                  title="Open Linear issue"
+                  title={`Open ${tracker} issue`}
                 >
                   {task.linearIssueIdentifier}
                 </button>
                 <CopyIconButton
-                  label="Copy Linear ID"
-                  copy={(notify) => runTaskAction("copy-linear-id", { task }, notify)}
+                  label={`Copy ${tracker} ID`}
+                  copy={(notify) => runTaskAction("copy-linear-id", { task, workspace }, notify)}
                   onError={onOpenError}
                 />
               </div>
@@ -311,7 +313,7 @@ export const WorktreeCard = memo(function WorktreeCard({
                 }}
                 className="text-xs text-text-muted hover:text-accent cursor-pointer"
               >
-                Link Linear issue
+                Link {tracker} issue
               </button>
             ) : (
               <span className="text-xs font-mono text-text-muted flex-shrink-0">No issue</span>

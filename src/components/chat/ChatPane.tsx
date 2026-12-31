@@ -45,6 +45,7 @@ import { useChatSession } from "../../hooks/useChatSession";
 import { useDiffThreads } from "../../hooks/useDiffThreads";
 import { useChatChanges } from "../../hooks/useChatChanges";
 import { useVirtualRows } from "../../hooks/useVirtualRows";
+import { LAYER_AREA } from "../../hooks/useLayer";
 import { SessionStatus } from "../../hooks/useTerminalSession";
 import {
   ApiRetry,
@@ -510,11 +511,7 @@ export function ChatPane({
   const paneControls = (
     <>
       {conversationFiles.length > 0 && (
-        <Button
-          variant="ghost"
-          onClick={() => setChangesScope("conversation")}
-          className="h-7 px-2 text-xs"
-        >
+        <Button variant="ghost" onClick={() => setChangesScope("conversation")} size="sm">
           Changes <LineCounts {...totals(conversationFiles)} />
         </Button>
       )}
@@ -525,7 +522,7 @@ export function ChatPane({
           disabled={!latestReply || busy || aside.bringBackBlocked}
           title="Add the latest reply to the main chat's draft"
           onClick={() => latestReply && aside.onBringBack(latestReply.text)}
-          className="h-7 px-2 text-xs"
+          size="sm"
         >
           Add reply to main chat
         </Button>
@@ -535,7 +532,7 @@ export function ChatPane({
 
   return (
     <MarkdownPreviewContext.Provider value={previewContext}>
-      <div className="relative flex-1 min-h-0 flex flex-col bg-bg-primary">
+      <div {...LAYER_AREA} className="relative flex-1 min-h-0 flex flex-col bg-bg-primary">
         {toolbar ? (
           createPortal(paneControls, toolbar)
         ) : (
@@ -692,13 +689,24 @@ export function ChatPane({
                   />
                 )}
                 {!readOnly && !aside && (
-                  <Button
-                    variant={controls.signIn ? "secondary" : undefined}
-                    onClick={() => void restart()}
-                    className="h-8 text-xs"
-                  >
-                    Restart chat
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button
+                      variant={controls.signIn ? "secondary" : undefined}
+                      onClick={() => void restart()}
+                      size="md"
+                    >
+                      Restart chat
+                    </Button>
+                    {status.kind === "failed" && (
+                      <Button
+                        variant="secondary"
+                        onClick={() => void session.startFresh()}
+                        size="md"
+                      >
+                        New conversation
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -791,7 +799,6 @@ export function ChatPane({
               onOpenFile={(path, line) =>
                 previewContext.open({ source: { kind: "code", path, line } })
               }
-              covered={preview !== null}
               onClose={() => setChangesScope(null)}
             />
           </SidePanel>

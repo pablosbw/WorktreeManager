@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isClickUpKey } from "../../services/issueTracker";
 import { Workspace } from "../../types";
 
 interface SavedLinearKeySelectProps {
@@ -31,7 +32,7 @@ export function SavedLinearKeySelect({
 
   return (
     <label className="flex flex-col gap-1.5 text-sm font-medium text-text-secondary">
-      Linear connection
+      Issue tracker connection
       <select
         className="rounded-lg border border-border bg-bg-tertiary px-3 py-2 text-sm text-text-primary"
         value={
@@ -45,10 +46,12 @@ export function SavedLinearKeySelect({
           );
         }}
       >
-        <option value="none">No Linear connection</option>
-        {options.map(([, entry], index) => (
+        <option value="none">No connection</option>
+        {options.map(([key, entry], index) => (
           <option key={index} value={String(index)}>
-            {[entry.org, entry.sources.join(", ")].filter(Boolean).join(" — ")}
+            {[isClickUpKey(key) ? "ClickUp" : entry.org, entry.sources.join(", ")]
+              .filter(Boolean)
+              .join(" — ")}
           </option>
         ))}
         <option value="custom">Enter a new API key</option>

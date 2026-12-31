@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IS_WINDOWS } from "../platform";
 import { EditorApp, EDITOR_REQUIREMENTS } from "../types";
-import { validateLinearToken } from "./linear";
+import { isClickUpKey, validateTrackerKey } from "./issueTracker";
 import { editorProbe, EditorRuntime } from "./codeEditor";
 import { VaultAgent, VAULT_AGENT_LABELS } from "./vault";
 
@@ -258,19 +258,11 @@ const LINEAR_CHECK_ID = "linear-api-key";
 const LINEAR_REASON =
   "Lists your assigned issues and moves one to started when its worktree is created.";
 
-/**
- * A Linear request that never reached Linear must not read as a revoked key, so failures are
- * split on the error text. The SDK surfaces transport failures through `fetch`, which is why
- * that word is in here.
- */
-const NETWORK_ERROR =
-  /network|fetch|socket|dns|enotfound|econnrefused|econnreset|etimedout|timeout|offline/i;
-
 // ---- Composition ----
 
 interface DoctorDeps {
   probe: (input: { clis: string[]; apps: string[]; repoPaths: string[] }) => Promise<ProbeReport>;
-  validateKey: typeof validateLinearToken;
+  validateKey: typeof validateTrackerKey;
   online: () => boolean;
   editorProbe: () => Promise<EditorRuntime>;
   vaultAgentProbe: (
@@ -281,7 +273,7 @@ interface DoctorDeps {
 
 const defaultDeps: DoctorDeps = {
   probe: (input) => invoke<ProbeReport>("doctor_probe", input),
-  validateKey: validateLinearToken,
+  validateKey: validateTrackerKey,
   online: () => navigator.onLine,
   editorProbe,
   vaultAgentProbe: (agent, vaultPath) => invoke("probe_vault_agent", { agent, vaultPath }),
@@ -315,9 +307,7 @@ export async function runDoctor(
           detail: config.keychainError,
         })
       : checkLinearKeys(config.linearKeys, deps),
-    config.editor === "vscode-web" && !IS_WINDOWS
-      ? checkEmbeddedEditor(deps.editorProbe)
-      : Promise.resolve(null),
+    config.editor === "vscode-web" ? checkEmbeddedEditor(deps.editorProbe) : Promise.resolve(null),
     config.vaultEnabled
       ? Promise.all(
           (["codex", "claude"] as const).map((agent) =>
@@ -510,12 +500,14 @@ async function checkLinearKeys(
 ): Promise<DependencyCheck | null> {
   if (sources.length === 0) return null;
 
+  const clickUp = sources.some((s) => isClickUpKey(s.key));
+  const linear = !clickUp || sources.some((s) => s.key?.trim() && !isClickUpKey(s.key));
   const base = {
     id: LINEAR_CHECK_ID,
     scope: "app" as const,
-    label: "Linear API key",
+    label: `${[linear && "Linear", clickUp && "ClickUp"].filter(Boolean).join(" and ")} API key`,
     reason: LINEAR_REASON,
-    url: "https://linear.app/settings/api",
+    url: linear ? "https://linear.app/settings/api" : "https://app.clickup.com/settings/apps",
   };
 
   const unset = sources.filter((s) => !s.key?.trim()).map((s) => s.label);
@@ -532,8 +524,9 @@ async function checkLinearKeys(
     for (const source of configured) {
       const result = results.get(source.key!.trim())!;
       if (result.valid) viewer = result.name ?? viewer;
-      else if (NETWORK_ERROR.test(result.error ?? "")) unverified.push(source.label);
-      else rejected.push(source.label);
+      else if (result.failure === "unauthenticated" || result.failure === "no_access")
+        rejected.push(source.label);
+      else unverified.push(source.label);
     }
   }
 
@@ -548,7 +541,7 @@ async function checkLinearKeys(
   const notes = [
     rejected.length ? `rejected for ${rejected.join(", ")}` : null,
     unset.length ? `no key set for ${unset.join(", ")}` : null,
-    unverified.length ? `could not reach Linear to verify ${unverified.join(", ")}` : null,
+    unverified.length ? `could not verify the key for ${unverified.join(", ")}` : null,
   ].filter((n): n is string => n !== null);
 
   return {

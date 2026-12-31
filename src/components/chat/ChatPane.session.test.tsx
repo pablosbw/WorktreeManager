@@ -33,6 +33,26 @@ describe("ChatPane session", () => {
     );
   });
 
+  it("offers to retry a conversation that could not resume or to start a new one", async () => {
+    const failure = "Could not resume that conversation (its transcript no longer exists)";
+    mocks.invoke.mockImplementation((command: string) =>
+      command === "chat_open" ? Promise.reject(failure) : Promise.resolve(undefined)
+    );
+    render(<ChatPane taskId="t1" agent="claude" folders={["/wt/a"]} />);
+    await screen.findByText(failure);
+    const openedWith = (mode: string) =>
+      waitFor(() =>
+        expect(mocks.invoke).toHaveBeenLastCalledWith(
+          "chat_open",
+          expect.objectContaining({ mode })
+        )
+      );
+    fireEvent.click(screen.getByRole("button", { name: "Restart chat" }));
+    await openedWith("restart");
+    fireEvent.click(await screen.findByRole("button", { name: "New conversation" }));
+    await openedWith("fresh");
+  });
+
   const signedOut = () =>
     snapshot({
       items: [],
@@ -269,6 +289,34 @@ describe("ChatPane session", () => {
     typeInto(box, "/mcp");
     fireEvent.keyDown(box, { key: "Enter" });
     expect(await screen.findByRole("dialog", { name: "Claude Code MCP servers" })).toBeVisible();
+  });
+
+  it.each([
+    ["/mcp", "Claude Code MCP servers"],
+    ["/hooks", "Claude Code hooks"],
+    ["/status", "Plan usage"],
+  ])("closes %s with Escape without interrupting the agent", async (command, name) => {
+    mocks.invoke.mockImplementation((called: string) =>
+      Promise.resolve(called === "chat_open" ? snapshot({ status: { kind: "busy" } }) : undefined)
+    );
+    render(<ChatPane taskId="busy-task" agent="claude" folders={["/wt/a"]} />);
+    await screen.findByText("Fix the bug");
+    const box = screen.getByRole("textbox", { name: "Message Claude Code" });
+    box.focus();
+    typeInto(box, command);
+    fireEvent.keyDown(box, { key: "Enter" });
+    const dialog = await screen.findByRole("dialog", { name });
+    expect(dialog).toHaveFocus();
+
+    fireEvent.keyDown(box, { key: "Escape" });
+
+    expect(dialog).not.toBeInTheDocument();
+    expect(box).toHaveFocus();
+    expect(mocks.invoke).not.toHaveBeenCalledWith("chat_interrupt", expect.anything());
+    fireEvent.keyDown(box, { key: "Escape" });
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("chat_interrupt", expect.anything())
+    );
   });
 
   it("runs a command typed after ! in the chat folder instead of sending it", async () => {

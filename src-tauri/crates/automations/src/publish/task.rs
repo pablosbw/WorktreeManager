@@ -13,11 +13,12 @@ use super::super::routine::{resolved_task, task_of, ResolvedTask, TaskFailure};
 use super::{
     operation, text, warnings, EffectStatus, Outcome, PublishScope, Publisher, Unpublished,
 };
-use wtm_base::github::GithubError;
+use wtm_base::service::{Service, ServiceError};
 use wtm_base::validation::is_valid_branch_name;
 
 /// What a Test run shows for the branch of an issue it does not look up.
 const ISSUE_BRANCH: &str = "<issue branch>";
+const NO_TASK: &str = "The app answered without a task";
 const NO_BRANCH: &str =
     "linear_issue rendered no issue, and there is no branch to create the task on";
 
@@ -102,8 +103,7 @@ impl Publisher {
         let mut warnings = Vec::new();
         let (mut task, created) = match existing {
             Some(existing) => {
-                let task =
-                    task_of(existing).ok_or("The app answered without a task".to_string())?;
+                let task = task_of(existing).ok_or(NO_TASK.to_string())?;
                 let linked = existing["linearIssueIdentifier"].as_str();
                 match (&wanted.linear_issue, linked) {
                     (Some(wanted), Some(linked)) if wanted != linked => warnings.push(format!(
@@ -125,8 +125,8 @@ impl Publisher {
             if task.linear_issue_id.is_none() {
                 self.may_write()?;
                 let params = json!({ "id": task.id, "issue": issue });
-                task = resolved_task(self.bridge.call("task.link-issue", params))
-                    .map_err(failure_cause)?;
+                let linked = operation(self.bridge.call("task.link-issue", params))?;
+                task = task_of(&linked).ok_or(NO_TASK.to_string())?;
                 changes.push(format!("linked it to {issue}"));
             }
         }
@@ -173,7 +173,11 @@ impl Publisher {
         })
     }
 
-    fn wanted(&self, scope: &PublishScope, effect: &TaskCreateEffect) -> Result<Wanted, String> {
+    fn wanted(
+        &mut self,
+        scope: &PublishScope,
+        effect: &TaskCreateEffect,
+    ) -> Result<Wanted, ServiceError> {
         let workspaces = operation(self.bridge.call("workspace.list", json!({})))?;
         let reference = match &effect.workspace {
             Some(workspace) => self.render(scope, workspace)?.trim().to_string(),
@@ -224,13 +228,14 @@ impl Publisher {
             .map(|name| find(name).map(|repo| repo.id.clone()))
             .collect::<Result<_, _>>()?;
         let workspace_id = text(workspace, "id")?;
+        self.linear_workspace.clone_from(&workspace_id);
         let linear_issue = self.linear_issue(scope, effect)?;
         let branch = match self.named_branch(scope, effect)? {
             Some(branch) => branch,
             None => self.issue_branch(&workspace_id, linear_issue.as_deref())?,
         };
         if !is_valid_branch_name(&branch)? {
-            return Err(format!("branch {branch:?} is not a valid git branch name"));
+            return Err(format!("branch {branch:?} is not a valid git branch name").into());
         }
         Ok(Wanted {
             workspace_id,
@@ -248,7 +253,7 @@ impl Publisher {
         &self,
         scope: &PublishScope,
         wanted: &Wanted,
-    ) -> Result<(ResolvedTask, Vec<String>), GithubError> {
+    ) -> Result<(ResolvedTask, Vec<String>), ServiceError> {
         let branch = &wanted.branch;
         let mut bases = Map::new();
         for repo in &wanted.repos {
@@ -281,7 +286,7 @@ impl Publisher {
             if wanted.from_remote.is_empty() {
                 cause.into()
             } else {
-                GithubError::transient(cause)
+                ServiceError::unreachable(Service::Github, cause)
             }
         })?;
         Ok((task, warnings(&response)))
@@ -317,7 +322,11 @@ impl Publisher {
     }
 
     /// The branch Linear suggests for the issue, as `target.task: per-item` tasks use.
-    fn issue_branch(&self, workspace_id: &str, issue: Option<&str>) -> Result<String, String> {
+    fn issue_branch(
+        &self,
+        workspace_id: &str,
+        issue: Option<&str>,
+    ) -> Result<String, ServiceError> {
         let issue = issue.ok_or(NO_BRANCH)?;
         let params = json!({ "workspaceId": workspace_id, "issue": issue });
         let found = operation(self.bridge.call("linear.issue", params))?;
@@ -325,7 +334,7 @@ impl Publisher {
             .as_str()
             .filter(|branch| !branch.trim().is_empty())
             .map(|branch| branch.trim().to_string())
-            .ok_or_else(|| format!("Linear suggests no branch for {issue}"))
+            .ok_or_else(|| format!("Linear suggests no branch for {issue}").into())
     }
 
     fn linear_issue(

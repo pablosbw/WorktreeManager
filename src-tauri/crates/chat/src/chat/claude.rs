@@ -39,7 +39,8 @@ enum Control {
     McpChange,
     McpSignIn(String),
     Interrupt,
-    Ignore,
+    /// The model or effort the user changed to.
+    Select(StartKind, String),
 }
 
 pub struct ClaudeProvider {
@@ -73,6 +74,8 @@ pub struct ClaudeProvider {
     background_agents: bool,
     /// Other background work, such as commands, still runs, per the last `background_tasks_changed`.
     background_work: bool,
+    /// The summary closing the last message's work; the turns Claude starts on its own add to it.
+    work_summary: Option<ChatItem>,
     /// The Agent tool call that launched each subagent task, by task id.
     agent_calls: HashMap<String, String>,
     /// Sent ahead of the next message: the digest of the conversation this one continues, then
@@ -203,6 +206,7 @@ impl ClaudeProvider {
             blocked: None,
             background_agents: false,
             background_work: false,
+            work_summary: None,
             agent_calls: HashMap::new(),
             context: Vec::new(),
             retrying: false,
@@ -228,6 +232,7 @@ impl ClaudeProvider {
 
     fn begin_turn(&mut self, message: QueuedMessage, out: &mut ProviderOutput) {
         out.starts_turn = true;
+        self.work_summary = None;
         out.write(json!({
             "type": "user", "uuid": message.item.id,
             "message": { "role": "user", "content": message.content },
@@ -270,7 +275,36 @@ impl ClaudeProvider {
     fn begin_wake_turn(&mut self, snapshot: &ChatSnapshot, out: &mut ProviderOutput) {
         if self.turns == 0 && (snapshot.background_agents || snapshot.background_work) {
             self.turns = 1;
+            self.withdraw_work_summary(out);
             out.status(ChatStatus::Busy);
+        }
+    }
+
+    fn withdraw_work_summary(&self, out: &mut ProviderOutput) {
+        if let Some(summary) = &self.work_summary {
+            out.event(ChatEvent::Remove {
+                id: summary.id.clone(),
+            });
+        }
+    }
+
+    fn summarize_work(
+        &mut self,
+        duration_ms: Option<u64>,
+        cost_usd: Option<f64>,
+        out: &mut ProviderOutput,
+    ) {
+        self.withdraw_work_summary(out);
+        let (earlier_duration, earlier_cost) =
+            self.work_summary.take().map_or((None, None), |earlier| {
+                (earlier.duration_ms, earlier.cost_usd)
+            });
+        self.work_summary = ChatItem::turn_summary(
+            sum_reported(earlier_duration, duration_ms),
+            sum_reported(earlier_cost, cost_usd),
+        );
+        if let Some(summary) = &self.work_summary {
+            out.upsert(summary.clone());
         }
     }
 
@@ -430,6 +464,8 @@ impl ClaudeProvider {
             let fallback = match call {
                 Control::Mode(_) => Some("Could not change permission mode"),
                 Control::Rename => Some("Could not rename the conversation"),
+                Control::Select(StartKind::Model, _) => Some("Could not change the model"),
+                Control::Select(StartKind::Effort, _) => Some("Could not change the effort"),
                 _ => None,
             };
             if let Some(fallback) = fallback {
@@ -515,10 +551,7 @@ impl ClaudeProvider {
                 }
             }
             Control::StartWith(applied) => {
-                match applied.kind {
-                    StartKind::Model => self.controls.model = Some(applied.value),
-                    StartKind::Effort => self.controls.effort = Some(applied.value),
-                }
+                self.adopt_selection(applied.kind, applied.value);
                 self.apply_initial_selection(out);
             }
             Control::Settings => {
@@ -562,7 +595,18 @@ impl ClaudeProvider {
                 }
                 _ => self.refresh_mcp(out),
             },
-            Control::Rename | Control::Interrupt | Control::Ignore => {}
+            Control::Select(kind, value) => {
+                self.adopt_selection(kind, value);
+                out.controls(&self.controls);
+            }
+            Control::Rename | Control::Interrupt => {}
+        }
+    }
+
+    fn adopt_selection(&mut self, kind: StartKind, value: String) {
+        match kind {
+            StartKind::Model => self.controls.model = Some(value),
+            StartKind::Effort => self.controls.effort = Some(value),
         }
     }
 
@@ -1080,10 +1124,7 @@ impl ChatProvider for ClaudeProvider {
                     let item = self.error_item(text).with_limit_resets_at(limit_resets_at);
                     out.upsert(item);
                 }
-                let duration_ms = message["duration_ms"].as_u64();
-                if let Some(summary) = ChatItem::turn_summary(duration_ms, turn_cost(&message)) {
-                    out.upsert(summary);
-                }
+                self.summarize_work(message["duration_ms"].as_u64(), turn_cost(&message), out);
                 self.control(
                     out,
                     Control::ContextUsage,
@@ -1204,18 +1245,16 @@ impl ChatProvider for ClaudeProvider {
             ChatSetting::Model(model) => {
                 self.control(
                     out,
-                    Control::Ignore,
+                    Control::Select(StartKind::Model, model.clone()),
                     json!({ "subtype": "set_model", "model": model }),
                 );
-                self.controls.model = Some(model.clone());
             }
             ChatSetting::Effort(effort) => {
                 self.control(
                     out,
-                    Control::Ignore,
+                    Control::Select(StartKind::Effort, effort.clone()),
                     json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": effort } }),
                 );
-                self.controls.effort = Some(effort.clone());
             }
             ChatSetting::Mode(mode) => {
                 if !self.controls.modes.iter().any(|m| &m.id == mode) {
@@ -1228,8 +1267,13 @@ impl ChatProvider for ClaudeProvider {
                 );
             }
         }
-        out.controls(&self.controls);
         Ok(())
+    }
+
+    fn configuring(&self) -> bool {
+        self.calls
+            .values()
+            .any(|call| matches!(call, Control::Select(..)))
     }
 
     fn compact(
@@ -2279,6 +2323,10 @@ fn turn_cost(result: &Value) -> Option<f64> {
         .filter_map(|usage| usage["costUSD"].as_f64())
         .collect();
     (!costs.is_empty()).then(|| costs.iter().sum())
+}
+
+fn sum_reported<T: std::ops::Add<Output = T>>(earlier: Option<T>, later: Option<T>) -> Option<T> {
+    earlier.into_iter().chain(later).reduce(T::add)
 }
 
 /// Claude ends a turn it was interrupted in with an error result that only carries its own
@@ -3790,6 +3838,74 @@ mod tests {
         assert!(turn_summary(&snapshot).is_none());
     }
 
+    fn turn_result(duration_ms: u64, cost_usd: f64) -> Value {
+        json!({
+            "type": "result", "subtype": "success", "is_error": false,
+            "duration_ms": duration_ms,
+            "model_usage_since_last_result": { "opus": { "costUSD": cost_usd } },
+        })
+    }
+
+    fn summaries(snapshot: &ChatSnapshot) -> Vec<(Option<u64>, Option<f64>)> {
+        snapshot
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::TurnSummary)
+            .map(|item| (item.duration_ms, item.cost_usd))
+            .collect()
+    }
+
+    #[test]
+    fn a_turn_claude_starts_on_its_own_adds_to_the_summary_of_the_message() {
+        let (mut provider, mut snapshot) = started();
+        sent(&mut provider, &mut snapshot, "go");
+        feed(&mut provider, &mut snapshot, turn_result(3000, 1.5));
+        snapshot.background_work = true;
+        feed(
+            &mut provider,
+            &mut snapshot,
+            json!({ "type": "system", "subtype": "init" }),
+        );
+        assert_eq!(snapshot.status, ChatStatus::Busy);
+        assert_eq!(summaries(&snapshot), []);
+
+        feed(&mut provider, &mut snapshot, turn_result(2000, 0.5));
+        assert_eq!(summaries(&snapshot), [(Some(5000), Some(2.0))]);
+        assert_eq!(snapshot.items.last().unwrap().kind, ItemKind::TurnSummary);
+    }
+
+    #[test]
+    fn a_result_nobody_asked_for_keeps_the_totals_it_does_not_report() {
+        let (mut provider, mut snapshot) = started();
+        sent(&mut provider, &mut snapshot, "go");
+        feed(&mut provider, &mut snapshot, turn_result(3000, 1.5));
+        feed(
+            &mut provider,
+            &mut snapshot,
+            json!({ "type": "result", "is_error": false }),
+        );
+        assert_eq!(summaries(&snapshot), [(Some(3000), Some(1.5))]);
+    }
+
+    #[test]
+    fn each_message_keeps_its_own_summary() {
+        let (mut provider, mut snapshot) = started();
+        sent(&mut provider, &mut snapshot, "go");
+        sent(&mut provider, &mut snapshot, "queued");
+        feed(&mut provider, &mut snapshot, turn_result(60_000, 1.5));
+        feed(&mut provider, &mut snapshot, turn_result(5000, 0.5));
+        sent(&mut provider, &mut snapshot, "/compact");
+        feed(&mut provider, &mut snapshot, turn_result(90_000, 0.25));
+        assert_eq!(
+            summaries(&snapshot),
+            [
+                (Some(60_000), Some(1.5)),
+                (Some(5000), Some(0.5)),
+                (Some(90_000), Some(0.25)),
+            ]
+        );
+    }
+
     /// What Claude Code 2.1.319 prints after an interrupt cuts a turn waiting on a tool call.
     fn interrupted_turn() -> [Value; 3] {
         [
@@ -4868,6 +4984,42 @@ mod tests {
         let mut out = ProviderOutput::default();
         assert!(provider.configure(&ChatSetting::Hooks, &mut out).is_err());
         assert!(out.writes.is_empty());
+    }
+
+    #[test]
+    fn a_model_or_effort_shows_once_claude_takes_it_and_tells_when_it_does_not() {
+        for (setting, fallback) in [
+            (
+                ChatSetting::Model("haiku".into()),
+                "Could not change the model",
+            ),
+            (
+                ChatSetting::Effort("low".into()),
+                "Could not change the effort",
+            ),
+        ] {
+            let (mut provider, mut snapshot) = initialized();
+            let shown = |snapshot: &ChatSnapshot| {
+                let controls = snapshot.controls.clone();
+                (controls.model, controls.effort)
+            };
+            let before = shown(&snapshot);
+            for (subtype, taken) in [("error", false), ("success", true)] {
+                let mut out = ProviderOutput::default();
+                provider.configure(&setting, &mut out).unwrap();
+                assert!(provider.configuring());
+                assert_eq!(shown(&snapshot), before);
+                let id = written(&out)[0]["request_id"].clone();
+                feed(
+                    &mut provider,
+                    &mut snapshot,
+                    json!({ "type": "control_response", "response": { "subtype": subtype, "request_id": id } }),
+                );
+                assert!(!provider.configuring());
+                assert_eq!(shown(&snapshot) != before, taken);
+                assert_eq!(snapshot.items.last().unwrap().text, fallback);
+            }
+        }
     }
 
     #[test]

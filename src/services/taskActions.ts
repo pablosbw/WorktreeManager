@@ -1,6 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Task, VaultConfig, Workspace } from "../types";
-import { linearIssueUrl } from "../utils";
+import { isClickUpOrg, linearIssueUrl } from "../utils";
 import { ensureTaskNote, taskNoteUri } from "./notes";
 
 export type TaskActionId =
@@ -25,19 +25,20 @@ export async function runTaskAction(
   notify: TaskActionNotifier
 ): Promise<boolean> {
   const { task } = target;
+  const tracker = isClickUpOrg(target.workspace?.linearOrgUrlKey) ? "ClickUp" : "Linear";
   switch (action) {
     case "copy-branch":
       return copyText(task.branchName, "Branch name copied", notify);
     case "copy-path":
       return copyTaskPaths(task, notify);
     case "copy-linear-id":
-      if (!task.linearIssueIdentifier) return reportMissingLinearIssue(notify);
-      return copyText(task.linearIssueIdentifier, "Linear ID copied", notify);
+      if (!task.linearIssueIdentifier) return reportMissingIssue(notify, tracker);
+      return copyText(task.linearIssueIdentifier, `${tracker} ID copied`, notify);
     case "open-linear":
-      if (!task.linearIssueIdentifier) return reportMissingLinearIssue(notify);
+      if (!task.linearIssueIdentifier) return reportMissingIssue(notify, tracker);
       return openLink(
         linearIssueUrl(task.linearIssueIdentifier, target.workspace?.linearOrgUrlKey),
-        "Could not open Linear",
+        `Could not open ${tracker}`,
         notify
       );
     case "open-note":
@@ -93,7 +94,7 @@ async function openTaskNote(
   return openLink(taskNoteUri(notePath), "Could not open the note in Obsidian", notify);
 }
 
-function reportMissingLinearIssue(notify: TaskActionNotifier): false {
-  notify("This task has no Linear issue");
+function reportMissingIssue(notify: TaskActionNotifier, tracker: string): false {
+  notify(`This task has no ${tracker} issue`);
   return false;
 }

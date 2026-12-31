@@ -18,5 +18,8 @@ it("associates the API-key label with its password field", () => {
       onValidate={vi.fn()}
     />
   );
-  expect(screen.getByLabelText("Linear API key (optional)")).toHaveAttribute("type", "password");
+  expect(screen.getByLabelText("Linear or ClickUp API key (optional)")).toHaveAttribute(
+    "type",
+    "password"
+  );
 });

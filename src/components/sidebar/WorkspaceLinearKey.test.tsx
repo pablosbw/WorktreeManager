@@ -84,7 +84,7 @@ describe("workspace Linear connections", () => {
     await select("0");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(onSave).not.toHaveBeenCalled();
-    expect(screen.getByText("Validate the Linear API key before saving")).toBeInTheDocument();
+    expect(screen.getByText("Validate the API key before saving")).toBeInTheDocument();
   });
 
   it("blocks saving a replacement while validation is pending", async () => {
@@ -140,7 +140,9 @@ describe("workspace Linear connections", () => {
     await edit();
     await select("custom");
     expect(screen.getByRole("combobox")).toHaveValue("custom");
-    fireEvent.change(screen.getByPlaceholderText("lin_api_..."), { target: { value: "new-key" } });
+    fireEvent.change(screen.getByPlaceholderText("lin_api_... or pk_..."), {
+      target: { value: "new-key" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Validate" }));
     expect(await screen.findByText("Connected as Person")).toBeInTheDocument();
     expect(validate).toHaveBeenCalledWith("new-key");
@@ -160,7 +162,7 @@ describe("workspace Linear connections", () => {
     expect(screen.getByRole("combobox")).toHaveValue("0");
     await select("1");
     expect(validate).toHaveBeenLastCalledWith("saved-key");
-    expect(screen.getByPlaceholderText("lin_api_...")).toHaveValue("saved-key");
+    expect(screen.getByPlaceholderText("lin_api_... or pk_...")).toHaveValue("saved-key");
   });
 });
 

@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 use super::login_shell::LoginShell;
 
 use wtm_base::github::{current_checks, CheckContext, CheckState, CHECK_CONTEXT_FIELDS};
-pub use wtm_base::github::{repo_alias, run_gh_launch, run_process, GithubError, GithubFailure};
+pub use wtm_base::github::{repo_alias, run_gh_launch, run_process};
+use wtm_base::service::ServiceError;
 
 #[derive(serde::Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -51,11 +52,11 @@ fn validate_repo(slug: &str) -> Result<(&str, &str), String> {
     Ok((parts[0], parts[1]))
 }
 
-pub(super) fn run_gh(args: &[&str], input: &[u8]) -> Result<Vec<u8>, GithubError> {
+pub(super) fn run_gh(args: &[&str], input: &[u8]) -> Result<Vec<u8>, ServiceError> {
     run_logged("gh", args, input)
 }
 
-fn run_logged(program: &str, args: &[&str], input: &[u8]) -> Result<Vec<u8>, GithubError> {
+fn run_logged(program: &str, args: &[&str], input: &[u8]) -> Result<Vec<u8>, ServiceError> {
     let allow_partial = args.first() == Some(&"api");
     run_gh_launch(&LoginShell::program(program, args), |command| {
         run_process(command, input, Duration::from_secs(30), allow_partial)
@@ -374,7 +375,7 @@ fn parse_checks(bytes: &[u8]) -> Result<GithubPrChecks, String> {
     Ok(GithubPrChecks { checks, total })
 }
 
-pub(super) type GhRunner = fn(&[&str], &[u8]) -> Result<Vec<u8>, GithubError>;
+pub(super) type GhRunner = fn(&[&str], &[u8]) -> Result<Vec<u8>, ServiceError>;
 
 fn query_checks(repo_slug: &str, pr_number: u32, gh: GhRunner) -> Result<GithubPrChecks, String> {
     let payload = checks_payload(repo_slug, pr_number)?;
@@ -388,6 +389,64 @@ fn query_checks(repo_slug: &str, pr_number: u32, gh: GhRunner) -> Result<GithubP
 #[tauri::command]
 pub async fn github_pr_checks(repo_slug: String, pr_number: u32) -> Result<GithubPrChecks, String> {
     tauri::async_runtime::spawn_blocking(move || query_checks(&repo_slug, pr_number, run_gh))
+        .await
+        .map_err(|_| "GitHub task failed".to_string())?
+}
+
+/// A PR as the frontend's `PullRequestInfo`.
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchPr {
+    url: String,
+    title: String,
+    state: String,
+    number: u32,
+    repo_slug: String,
+}
+
+fn list_branch_prs(repo_slug: &str, branch: &str, gh: GhRunner) -> Result<Vec<BranchPr>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Listed {
+        url: String,
+        title: String,
+        state: String,
+        number: u32,
+        is_draft: bool,
+    }
+
+    validate_repo(repo_slug)?;
+    if branch.is_empty() {
+        return Err("Invalid branch".into());
+    }
+    let repo = format!("github.com/{repo_slug}");
+    let head = format!("--head={branch}");
+    let fields = "url,title,state,number,isDraft";
+    let args = [
+        "pr", "list", "--repo", &repo, &head, "--state", "all", "--limit", "10", "--json", fields,
+    ];
+    let listed: Vec<Listed> =
+        serde_json::from_slice(&gh(&args, &[])?).map_err(|_| "Invalid GitHub response")?;
+    Ok(listed
+        .into_iter()
+        .map(|pr| BranchPr {
+            state: if pr.is_draft && pr.state == "OPEN" {
+                "draft".into()
+            } else {
+                pr.state.to_lowercase()
+            },
+            url: pr.url,
+            title: pr.title,
+            number: pr.number,
+            repo_slug: repo_slug.into(),
+        })
+        .collect())
+}
+
+/// The PRs opened from a branch, for issue trackers whose API does not link them.
+#[tauri::command]
+pub async fn github_branch_prs(repo_slug: String, branch: String) -> Result<Vec<BranchPr>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_branch_prs(&repo_slug, &branch, run_gh))
         .await
         .map_err(|_| "GitHub task failed".to_string())?
 }
@@ -410,7 +469,7 @@ pub async fn github_pr_ready(repo_slug: String, pr_number: u32) -> Result<(), St
         .map_err(|_| "GitHub task failed".to_string())?
 }
 
-pub(super) fn authentication(gh: GhRunner) -> Result<(), GithubError> {
+pub(super) fn authentication(gh: GhRunner) -> Result<(), ServiceError> {
     let status = ["auth", "status", "--active", "--hostname", "github.com"];
     gh(&status, &[]).map(|_| ())
 }
@@ -418,11 +477,12 @@ pub(super) fn authentication(gh: GhRunner) -> Result<(), GithubError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wtm_base::service::ServiceFailure;
 
     #[test]
     fn a_program_the_shell_does_not_find_is_not_installed() {
         let error = run_logged("wtm-missing-gh", &["--version"], &[]).unwrap_err();
-        assert_eq!(error.failure, GithubFailure::NotInstalled);
+        assert_eq!(error.failure, ServiceFailure::NotInstalled);
     }
 
     #[test]
@@ -438,15 +498,39 @@ mod tests {
     }
 
     #[test]
+    fn lists_the_pull_requests_of_a_branch() {
+        let prs = list_branch_prs("org/repo", "CU-1-fix", |args, _| {
+            assert_eq!(args[..5], ["pr", "list", "--repo", "github.com/org/repo", "--head=CU-1-fix"]);
+            Ok(br#"[{"url":"u2","title":"Two","state":"OPEN","number":2,"isDraft":true},{"url":"u1","title":"One","state":"MERGED","number":1,"isDraft":false}]"#.to_vec())
+        })
+        .unwrap();
+        let states: Vec<_> = prs
+            .iter()
+            .map(|pr| (pr.number, pr.state.as_str()))
+            .collect();
+        assert_eq!(states, [(2, "draft"), (1, "merged")]);
+        assert_eq!(prs[0].repo_slug, "org/repo");
+    }
+
+    #[test]
+    fn a_branch_whose_pull_requests_cannot_be_listed_fails() {
+        assert!(list_branch_prs("org/repo", "", |_, _| Ok(Vec::new())).is_err());
+        assert!(list_branch_prs("org/repo", "b", |_, _| Err("denied".into())).is_err());
+        assert!(list_branch_prs("org/repo", "b", |_, _| Ok(b"bad".to_vec())).is_err());
+        let invalid = github_branch_prs("org/repo;bad".into(), "b".into());
+        assert!(tauri::async_runtime::block_on(invalid).is_err());
+    }
+
+    #[test]
     fn authentication_is_what_gh_auth_status_says() {
         assert_eq!(authentication(|_, _| Ok(Vec::new())), Ok(()));
         let rejected = authentication(|args, _| {
             assert_eq!(args[..2], ["auth", "status"]);
-            Err(GithubError::from_exit(Some(4), ""))
+            Err(ServiceError::from_gh_exit(Some(4), ""))
         });
         assert_eq!(
             rejected.unwrap_err().failure,
-            GithubFailure::Unauthenticated
+            ServiceFailure::Unauthenticated
         );
     }
 

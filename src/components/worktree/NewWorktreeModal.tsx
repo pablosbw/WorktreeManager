@@ -7,7 +7,7 @@ import { LinearIssuePicker } from "./LinearIssuePicker";
 import { NewLinearIssueForm, NewLinearIssueDraft } from "./NewLinearIssueForm";
 import { RepositoryChecklist } from "./RepositoryChecklist";
 import { NewTaskFooter } from "./NewTaskFooter";
-import { useLinear } from "../../contexts/useLinear";
+import { useLinear, useTrackerName } from "../../contexts/useLinear";
 import { NewIssueInput } from "../../services/linear";
 import { EditorApp, LinearIssue, Task, Workspace } from "../../types";
 import {
@@ -47,6 +47,7 @@ export function NewWorktreeModal({
   onOpenHint,
 }: NewWorktreeModalProps) {
   const linear = useLinear();
+  const tracker = useTrackerName();
   const branchInputId = useId();
   const [selected, setSelected] = useState<LinearIssue | null>(null);
   const [creating, setCreating] = useState(false);
@@ -114,7 +115,7 @@ export function NewWorktreeModal({
             ? createdIssue
             : null;
       if (!linearIssue && mode === "newIssue" && linear) {
-        setCreatingStatus("Creating Linear issue...");
+        setCreatingStatus(`Creating ${tracker} issue...`);
         linearIssue = await onCreateIssue(workspace.id, {
           id: newIssueId,
           team: issueDraft.teamId,
@@ -140,7 +141,6 @@ export function NewWorktreeModal({
                   projectId: linearIssue.projectId,
                   projectName: linearIssue.projectName,
                 },
-                startIssue: true,
               }
             : {}),
         },
@@ -223,7 +223,7 @@ export function NewWorktreeModal({
               className="flex items-center gap-1 text-sm text-text-muted hover:text-text-primary transition-colors cursor-pointer"
             >
               <ChevronLeftIcon />
-              Back to Linear issues
+              Back to {tracker} issues
             </button>
           )}
 
@@ -236,7 +236,7 @@ export function NewWorktreeModal({
                 onChange={(e) => setMode(e.target.checked ? "newIssue" : "manualBranch")}
                 className="accent-accent"
               />
-              Also create Linear issue
+              Also create {tracker} issue
             </label>
           )}
 
@@ -331,7 +331,7 @@ export function NewWorktreeModal({
                 onClick={() => setMode("manualBranch")}
                 className="text-xs text-text-muted hover:text-text-primary transition-colors cursor-pointer"
               >
-                Create without Linear issue
+                Create without {tracker} issue
               </button>
             </div>
           )}

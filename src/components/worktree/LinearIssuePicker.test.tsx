@@ -12,7 +12,7 @@ const { fetchSuggestedIssues } = vi.hoisted(() => ({
 }));
 vi.mock("../../contexts/useLinear", () => {
   const service = { fetchSuggestedIssues };
-  return { useLinear: () => service };
+  return { useLinear: () => service, useTrackerName: () => "Linear" };
 });
 vi.mock("../../hooks/useEditorOcclusion", () => ({ useEditorOcclusion: vi.fn() }));
 vi.mock("../../services/openEditor", () => ({ openEditorForWorktree: vi.fn() }));
@@ -203,7 +203,6 @@ describe("shared Linear issue picker", () => {
           title: assigned.title,
           projectName: assigned.projectName,
         },
-        startIssue: true,
       },
       expect.any(Function),
       expect.any(Function)

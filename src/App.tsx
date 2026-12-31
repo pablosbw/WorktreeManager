@@ -36,6 +36,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useCliBridge } from "./hooks/useCliBridge";
 import { AppBridge } from "./services/cliBridge";
 import { editorPresentation } from "./services/codeEditor";
+import { browserPresentation, browseTaskPage } from "./services/taskBrowser";
 import { useAgentSessions } from "./hooks/useAgentSessions";
 import { useAgentActivity } from "./hooks/useAgentActivity";
 import { useReportTaskSetups } from "./hooks/usePreparingTasks";
@@ -55,16 +56,12 @@ import {
   takenOverTaskIds,
 } from "./services/automationInbox";
 import { TakenOverTasksContext } from "./components/automations/automationTasks";
+import { forgetModalFocusReturn, leaveModals } from "./hooks/useLayer";
 import { requestChatIntent } from "./embedded/chatIntents";
 import {
   taskConversations,
   TaskConversationsContext,
 } from "./components/chat/taskConversationContext";
-
-/** Closing Settings or Automations hands focus back to their opener; the opened task takes it. */
-function releaseRestoredFocus() {
-  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-}
 
 function App() {
   const {
@@ -134,6 +131,17 @@ function App() {
     [operations]
   );
 
+  const startControls = useMemo(
+    () => ({
+      list: (taskId: string) => operations.listRepoStarts(taskId),
+      start: (taskId: string, repoId: string, options?: { reviewed?: string; variant?: string }) =>
+        operations.startRepo(taskId, repoId, options),
+      stop: (taskId: string, repoId: string) => operations.stopRepoStart(taskId, repoId),
+      stopAll: (taskId: string) => operations.stopTaskStarts(taskId),
+    }),
+    [operations]
+  );
+
   const [showAddWorkspace, setShowAddWorkspace] = useState(false);
   const [search, setSearch] = useState<{ open: boolean; query: string }>({
     open: false,
@@ -173,6 +181,7 @@ function App() {
 
   useEffect(() => {
     editorPresentation.reset();
+    browserPresentation.reset();
     void loadAgentCatalog()
       .then(prefetchAgentUpdates)
       .catch(() => undefined);
@@ -215,7 +224,7 @@ function App() {
     onNavigate: (entry) => {
       if (entry.kind === "task") {
         const task = state.tasks.find((t) => t.id === entry.taskId);
-        if (task) restoreTask(task);
+        if (task) void restoreTask(task);
       } else {
         closeTask({ animate: entry.workspaceId === state.selectedWorkspaceId });
         if (entry.workspaceId !== state.selectedWorkspaceId) selectWorkspace(entry.workspaceId);
@@ -263,11 +272,20 @@ function App() {
     recordTaskVisit,
     showTask,
   });
+  const openTaskFromPalette = useCallback<typeof openTask>(
+    async (task, options) => {
+      const opened = await openTask(task, options);
+      if (opened) forgetModalFocusReturn();
+      return opened;
+    },
+    [openTask]
+  );
   const agentSessions = useAgentSessions(openedTask !== null);
   const visitRecentTask = useCallback(
     (task: Task) => {
-      restoreTask(task);
+      const embedded = restoreTask(task);
       recordTaskVisit(task);
+      return embedded;
     },
     [restoreTask, recordTaskVisit]
   );
@@ -373,7 +391,10 @@ function App() {
   const openAutomationConversation = useCallback(
     (target: ConversationTarget) => {
       const opened = openConversation(target);
-      if (opened) setAutomationsOpen(false);
+      if (opened) {
+        forgetModalFocusReturn();
+        setAutomationsOpen(false);
+      }
       return opened;
     },
     [openConversation]
@@ -384,18 +405,20 @@ function App() {
   );
   const [focusedInboxEntry, setFocusedInboxEntry] = useState<string | null>(null);
   const openInboxEntry = useCallback(
-    (item: InboxItem) => {
-      if (!opensInInbox(item) && item.target && openAutomationConversation(item.target)) return;
-      setFocusedInboxEntry(item.key);
-      setAutomationInboxSelected(true);
-      setAutomationsOpen(true);
-    },
+    (item: InboxItem) =>
+      leaveModals(() => {
+        if (!opensInInbox(item) && item.target && openAutomationConversation(item.target)) return;
+        setFocusedInboxEntry(item.key);
+        setAutomationInboxSelected(true);
+        setAutomationsOpen(true);
+      }),
     [openAutomationConversation]
   );
   const automationInbox = useAutomationInbox(
     automations.automations,
     openInboxEntry,
-    automations.loaded
+    automations.loaded,
+    state.workspaces
   );
   const takenOverTasks = useMemo(
     () => takenOverTaskIds(automationInbox.items),
@@ -416,7 +439,7 @@ function App() {
     record: recordTaskActivity,
   });
   const dismissDialogs = useCallback(() => {
-    if (settingsSection !== null || automationsOpen) requestAnimationFrame(releaseRestoredFocus);
+    forgetModalFocusReturn();
     setShowAddWorkspace(false);
     setSearch((current) => ({ ...current, open: false }));
     setSettingsSection(null);
@@ -424,18 +447,19 @@ function App() {
     setAutomationsOpen(false);
     setRecentlyViewedOpen(false);
     setDialogDismissals((count) => count + 1);
-  }, [settingsSection, automationsOpen]);
+  }, []);
   const showTaskOverDialogs = useCallback(
-    (task: Task) => {
-      dismissDialogs();
-      const activity = agentActivity.activities[task.id];
-      if (!activity) return visitRecentTask(task);
-      openNotificationTarget(task, {
-        taskId: task.id,
-        surface: activity.surface,
-        agent: activity.agent,
-      });
-    },
+    (task: Task) =>
+      leaveModals(() => {
+        dismissDialogs();
+        const activity = agentActivity.activities[task.id];
+        if (!activity) return void visitRecentTask(task);
+        openNotificationTarget(task, {
+          taskId: task.id,
+          surface: activity.surface,
+          agent: activity.agent,
+        });
+      }),
     [agentActivity.activities, openNotificationTarget, visitRecentTask, dismissDialogs]
   );
   const attentionRotation = useAttentionRotation({
@@ -541,14 +565,21 @@ function App() {
   const cliApp = useMemo<AppBridge>(
     () => ({
       navigation: {
-        openTask: (task) => {
-          dismissDialogs();
-          visitRecentTask(task);
-        },
-        selectWorkspace: (workspaceId) => {
-          dismissDialogs();
-          handleSelectWorkspace(workspaceId);
-        },
+        openTask: (task) =>
+          leaveModals(() => {
+            dismissDialogs();
+            void visitRecentTask(task);
+          }),
+        browse: (task, url) =>
+          leaveModals(() => {
+            dismissDialogs();
+            void visitRecentTask(task).then((embedded) => browseTaskPage(task.id, url, embedded));
+          }),
+        selectWorkspace: (workspaceId) =>
+          leaveModals(() => {
+            dismissDialogs();
+            handleSelectWorkspace(workspaceId);
+          }),
       },
       inbox: automationInbox.bridge,
       settings: {
@@ -788,6 +819,7 @@ function App() {
                   taskActions={taskActions}
                   navigation={listNavigation}
                   setupControls={setupControls}
+                  startControls={startControls}
                   usageReader={operations}
                   editorApp={editorApp}
                   onEditorChange={changeEditorApp}
@@ -812,42 +844,6 @@ function App() {
           </TakenOverTasksContext.Provider>
         </ErrorBoundary>
       </div>
-      <QuickSearchModal
-        onPrReady={(taskId, pr) => operations.markPrReady(taskId, pr)}
-        open={search.open}
-        onClose={() => setSearch((s) => ({ ...s, open: false }))}
-        initialQuery={search.query}
-        tasks={state.tasks}
-        workspaces={state.workspaces}
-        selectedWorkspaceId={state.selectedWorkspaceId}
-        historyEntries={history.entries}
-        agentSessions={agentSessions}
-        agentActivities={agentActivity.activities}
-        themeId={themeId}
-        editorApp={editorApp}
-        onReveal={handleReveal}
-        onOpenTask={openTask}
-        onSelectWorkspace={handleSelectWorkspace}
-        onWorkspaceAction={handleWorkspaceAction}
-        onThemeChange={(id) => void updateThemeId(id)}
-        onEditorChange={(editor) => void updateEditorApp(editor)}
-        onNewTask={() => setNewTaskRequested(true)}
-      />
-      <RecentlyViewedModal
-        open={recentlyViewedOpen}
-        onClose={closeRecentlyViewed}
-        visits={history.visits}
-        tasks={state.tasks}
-        workspaces={state.workspaces}
-        selectedWorkspaceId={state.selectedWorkspaceId}
-        openedTaskId={openedTask?.taskId ?? null}
-        onSelect={visitRecentTask}
-      />
-      <SurfaceSwitchDialog
-        prompt={surfaceSwitch}
-        agentActivity={surfaceSwitch ? agentActivity.activities[surfaceSwitch.taskId] : undefined}
-        onChoose={resolveSurfaceSwitch}
-      />
       <AutomationsModal
         open={automationsOpen}
         onClose={() => {
@@ -926,6 +922,45 @@ function App() {
             }
           })().catch(() => console.error("Could not recheck system status"));
         }}
+      />
+      <QuickSearchModal
+        onPrReady={(taskId, pr) => operations.markPrReady(taskId, pr)}
+        open={search.open}
+        onClose={() => setSearch((s) => ({ ...s, open: false }))}
+        initialQuery={search.query}
+        tasks={state.tasks}
+        workspaces={state.workspaces}
+        selectedWorkspaceId={state.selectedWorkspaceId}
+        historyEntries={history.entries}
+        agentSessions={agentSessions}
+        agentActivities={agentActivity.activities}
+        themeId={themeId}
+        editorApp={editorApp}
+        onReveal={handleReveal}
+        onOpenTask={openTaskFromPalette}
+        onSelectWorkspace={handleSelectWorkspace}
+        onWorkspaceAction={handleWorkspaceAction}
+        onThemeChange={(id) => void updateThemeId(id)}
+        onEditorChange={(editor) => void updateEditorApp(editor)}
+        onNewTask={() => setNewTaskRequested(true)}
+      />
+      <RecentlyViewedModal
+        open={recentlyViewedOpen}
+        onClose={closeRecentlyViewed}
+        visits={history.visits}
+        tasks={state.tasks}
+        workspaces={state.workspaces}
+        selectedWorkspaceId={state.selectedWorkspaceId}
+        openedTaskId={openedTask?.taskId ?? null}
+        onSelect={(task) => {
+          forgetModalFocusReturn();
+          void visitRecentTask(task);
+        }}
+      />
+      <SurfaceSwitchDialog
+        prompt={surfaceSwitch}
+        agentActivity={surfaceSwitch ? agentActivity.activities[surfaceSwitch.taskId] : undefined}
+        onChoose={resolveSurfaceSwitch}
       />
       <TooltipLayer />
     </div>

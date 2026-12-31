@@ -62,6 +62,7 @@ import { NewIssueInput } from "../../services/linear";
 import { TaskView } from "../task/TaskView";
 import { TaskEditorContext } from "../chat/markdownPreviewContext";
 import type { SetupControls } from "../task/TaskSetupProgress";
+import type { StartControls } from "../task/RepoStart";
 import { ReviewSetupModal } from "../task/ReviewSetupModal";
 import { OpenedTask, OpenTaskOptions } from "../../hooks/useOpenTask";
 import {
@@ -113,6 +114,7 @@ interface WorktreeListProps {
   vault: VaultConfig;
   taskActions: TaskActions;
   setupControls?: SetupControls;
+  startControls?: StartControls;
   usageReader?: TokenUsageReader;
   editorApp: EditorApp;
   onEditorChange: (editor: EditorApp) => void;
@@ -255,6 +257,7 @@ export function WorktreeList({
   vault,
   taskActions,
   setupControls,
+  startControls,
   usageReader,
   editorApp,
   onEditorChange,
@@ -767,6 +770,7 @@ export function WorktreeList({
                 onRenameError={showToast}
                 onSnooze={(until) => snoozeTaskUntil(openTask, until)}
                 setupControls={setupControls}
+                startControls={startControls}
                 onReviewSetup={() => reviewSetup(openTask.id)}
                 usageReader={usageReader}
               />
@@ -829,17 +833,13 @@ export function WorktreeList({
                   title={noTasksTitle(allTasks, project)}
                   action={
                     project ? (
-                      <Button
-                        variant="secondary"
-                        className="text-xs"
-                        onClick={() => changeProject("")}
-                      >
+                      <Button variant="secondary" size="md" onClick={() => changeProject("")}>
                         Show all projects
                       </Button>
                     ) : (
                       <Button
                         variant="secondary"
-                        className="text-xs"
+                        size="md"
                         onClick={() => changeShowAutomationTasks(true)}
                       >
                         Show automation tasks

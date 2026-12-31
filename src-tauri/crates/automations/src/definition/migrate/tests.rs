@@ -3,11 +3,12 @@ use std::fs;
 use serde_json::json;
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
 use tauri::App;
+use wtm_base::app_data::AppData;
 
 use super::*;
 use crate::agent_catalog::{fixtures::missing_agents, AgentCatalog};
 use crate::definition::{
-    Effect, StepKind, StepTask, DEFINITION_FILE, DIRECTORY_PREFERENCE, PREFERENCES_FILE,
+    Effect, IssueKind, StepKind, StepTask, DEFINITION_FILE, DIRECTORY_PREFERENCE,
 };
 use crate::store::events::{RunEvent, RunOutcome, RunSource, RunTrigger};
 use crate::store::{Actor, Claim, Override};
@@ -228,6 +229,44 @@ fn a_campaign_becomes_a_routine_that_keeps_what_the_owner_wrote() {
         ]
     );
     assert_eq!(automations.file(DEFINITION_FILE), document(CAMPAIGN));
+}
+
+fn retirement(entry: &AutomationEntry) -> Vec<(&str, &str)> {
+    let warnings = entry.warnings.iter();
+    warnings
+        .filter(|warning| warning.kind == IssueKind::Deprecated)
+        .map(|warning| (warning.field.as_str(), warning.message.as_str()))
+        .collect()
+}
+
+#[test]
+fn an_invalid_folder_name_is_never_suggested_in_a_migration_command() {
+    let automations = Automations::with(CAMPAIGN);
+    let folder = automations.dir.join("demo copy");
+    fs::rename(automations.folder(), &folder).unwrap();
+
+    let campaign = load_automation(&folder, &env());
+
+    assert!(campaign.errors.iter().any(|error| error.field == "name"));
+    assert_eq!(retirement(&campaign), []);
+}
+
+#[test]
+fn a_campaign_stays_valid_and_warns_of_its_retirement_until_it_is_migrated() {
+    let automations = Automations::with(CAMPAIGN);
+
+    let campaign = load_automation(&automations.folder(), &env());
+
+    assert_eq!(
+        retirement(&campaign),
+        [(
+            "selector",
+            "campaigns still work, but a later version will reject selector; preview the routine it becomes with `wtm automation migrate demo`"
+        )]
+    );
+    assert_eq!(campaign.errors, Vec::new());
+    assert!(campaign.definition.unwrap().selector.is_some());
+    assert_eq!(retirement(&applied(automations.apply())), []);
 }
 
 #[test]
@@ -567,7 +606,11 @@ fn the_commands_migrate_and_go_back() {
             { "id": "w1", "name": "Acme", "repos": [{ "id": "r1", "name": "app" }] }
         ],
     });
-    fs::write(data_dir.join(PREFERENCES_FILE), preferences.to_string()).unwrap();
+    fs::write(
+        AppData::Preferences.path(&data_dir),
+        preferences.to_string(),
+    )
+    .unwrap();
     let mut context = mock_context(noop_assets());
     context.config_mut().identifier = data_dir.to_string_lossy().into_owned();
     let app: App<MockRuntime> = mock_builder()

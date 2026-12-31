@@ -94,7 +94,7 @@ export function EditWorkspaceModal({
       !linear.linearValid &&
       linear.linearKey.trim() !== workspace.linearApiKey?.trim()
     ) {
-      setError("Validate the Linear API key before saving");
+      setError("Validate the API key before saving");
       return;
     }
     const templateProblem = firstPromptProblem(firstPromptTemplate);
@@ -147,7 +147,7 @@ export function EditWorkspaceModal({
         />
 
         <LinearKeyField
-          label="Linear API key"
+          label="Linear or ClickUp API key"
           linearKey={linear.linearKey}
           linearValid={linear.linearValid}
           linearUser={linear.linearUser}

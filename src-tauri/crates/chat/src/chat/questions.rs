@@ -4,11 +4,12 @@
 //! left out.
 
 use std::collections::HashMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+use wtm_base::app_data::AppData;
+use wtm_base::state_file::StateFile;
 
 use super::model::{AskedQuestion, ChatItem, ItemKind};
 
@@ -23,6 +24,9 @@ struct KeptQuestion {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     text: String,
     questions: Vec<AskedQuestion>,
+    /// The task it was asked in, which takes it along when deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task: Option<String>,
 }
 
 impl KeptQuestion {
@@ -39,8 +43,8 @@ impl KeptQuestion {
 
 #[derive(Clone)]
 pub struct QuestionLog {
-    dir: PathBuf,
-    path: PathBuf,
+    file: StateFile<Kept>,
+    task: Option<String>,
 }
 
 type Kept = HashMap<String, Vec<KeptQuestion>>;
@@ -50,9 +54,27 @@ static STORE_LOCK: Mutex<()> = Mutex::new(());
 impl QuestionLog {
     pub fn new(dir: &Path) -> Self {
         Self {
-            dir: dir.to_path_buf(),
-            path: dir.join("chat-questions.json"),
+            file: StateFile::new(AppData::ChatQuestions.path(dir), &STORE_LOCK),
+            task: None,
         }
+    }
+
+    /// The same log, marking what it keeps or shows as the task's.
+    pub fn for_task(self, task_id: &str) -> Self {
+        Self {
+            task: Some(task_id.to_string()).filter(|id| !id.is_empty()),
+            ..self
+        }
+    }
+
+    pub fn forget_task(&self, task_id: &str) -> Result<(), String> {
+        self.file.update(|map| {
+            map.retain(|_, entries| {
+                entries.retain(|entry| entry.task.as_deref() != Some(task_id));
+                !entries.is_empty()
+            });
+            Ok(())
+        })
     }
 
     pub fn keep(&self, conversation: &str, after: Vec<String>, item: &ChatItem) {
@@ -62,6 +84,7 @@ impl QuestionLog {
             status: item.status.clone(),
             text: item.text.clone(),
             questions: item.questions.clone(),
+            task: self.task.clone(),
         };
         self.update(|map| {
             let entries = map.entry(conversation.to_string()).or_default();
@@ -69,7 +92,6 @@ impl QuestionLog {
                 Some(entry) => *entry = kept,
                 None => entries.push(kept),
             }
-            true
         });
     }
 
@@ -96,47 +118,27 @@ impl QuestionLog {
                 .into_iter()
                 .filter(|entry| place(std::slice::from_ref(entry), items) > 0)
                 .collect();
-            if adopted.is_empty() {
-                return false;
+            if !adopted.is_empty() {
+                map.entry(conversation.to_string())
+                    .or_default()
+                    .extend(adopted);
             }
-            map.entry(conversation.to_string())
-                .or_default()
-                .extend(adopted);
-            true
+            if self.task.is_some() {
+                for entry in map.get_mut(conversation).into_iter().flatten() {
+                    entry.task.clone_from(&self.task);
+                }
+            }
         });
     }
 
-    /// Applies `change` to the stored questions and saves them when it reports a change. A file
-    /// that can't be read is left as is, so a newer or damaged one never loses its answers.
-    fn update(&self, change: impl FnOnce(&mut Kept) -> bool) {
-        let _guard = STORE_LOCK.lock().unwrap();
-        let saved = self.read().and_then(|mut map| {
-            if change(&mut map) {
-                self.write(&map)
-            } else {
-                Ok(())
-            }
+    fn update(&self, change: impl FnOnce(&mut Kept)) {
+        let saved = self.file.update(|map| {
+            change(map);
+            Ok(())
         });
         if let Err(error) = saved {
             log::warn!("could not update chat questions: {error}");
         }
-    }
-
-    fn read(&self) -> Result<Kept, String> {
-        match fs::read_to_string(&self.path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Kept::default()),
-            Err(error) => Err(format!("read {}: {error}", self.path.display())),
-            Ok(text) => serde_json::from_str(&text)
-                .map_err(|e| format!("parse {}: {e}", self.path.display())),
-        }
-    }
-
-    fn write(&self, map: &Kept) -> Result<(), String> {
-        fs::create_dir_all(&self.dir).map_err(|e| format!("create {}: {e}", self.dir.display()))?;
-        let text = serde_json::to_string_pretty(map).expect("kept questions serialize");
-        let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, text).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        fs::rename(&tmp, &self.path).map_err(|e| format!("save {}: {e}", self.path.display()))
     }
 }
 
@@ -163,6 +165,7 @@ fn place(entries: &[KeptQuestion], items: &mut Vec<ChatItem>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn log(tag: &str) -> QuestionLog {
         let dir = std::env::temp_dir().join(format!("wm-questions-{tag}-{}", std::process::id()));
@@ -253,6 +256,29 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_task_takes_the_questions_it_asked_or_showed() {
+        let log = log("forget");
+        let (first, second) = (log.clone().for_task("t1"), log.clone().for_task("t2"));
+        let answered = |id| question(id, "completed", Some("Red"));
+        first.keep("asked", after(&["a"]), &answered("q1"));
+        log.keep("reopened", after(&["a"]), &answered("q2"));
+        log.keep("never-reopened", after(&["a"]), &answered("q3"));
+        second.keep("other", after(&["a"]), &answered("q4"));
+        first.restore("reopened", None, &mut history(&["a"]));
+        first.restore("fork", Some("asked"), &mut history(&["a"]));
+
+        log.forget_task("t1").unwrap();
+        log.forget_task("missing").unwrap();
+        let shown = |conversation: &str| {
+            let mut items = history(&["a"]);
+            log.restore(conversation, None, &mut items);
+            items.len() - 1
+        };
+        let conversations = ["asked", "reopened", "fork", "never-reopened", "other"];
+        assert_eq!(conversations.map(shown), [0, 0, 0, 1, 1]);
+    }
+
+    #[test]
     fn falls_back_to_an_earlier_item_when_the_nearest_one_is_gone() {
         let log = log("fallback");
         log.keep(
@@ -271,10 +297,10 @@ mod tests {
     }
 
     #[test]
-    fn leaves_an_unreadable_file_untouched() {
+    fn starts_over_from_a_damaged_file_and_leaves_an_unreadable_one() {
         let log = log("unreadable");
-        fs::create_dir_all(&log.dir).unwrap();
-        fs::write(&log.path, "{ not json").unwrap();
+        fs::create_dir_all(log.file.path().parent().unwrap()).unwrap();
+        fs::write(log.file.path(), "{ not json").unwrap();
         log.keep(
             "th1",
             after(&["a"]),
@@ -282,16 +308,15 @@ mod tests {
         );
         let mut items = history(&["a"]);
         log.restore("th1", None, &mut items);
-        assert_eq!(ids(&items), ["a"]);
-        assert_eq!(fs::read_to_string(&log.path).unwrap(), "{ not json");
+        assert_eq!(ids(&items), ["a", "q1"]);
 
-        fs::remove_file(&log.path).unwrap();
-        fs::create_dir(&log.path).unwrap();
+        fs::remove_file(log.file.path()).unwrap();
+        fs::create_dir(log.file.path()).unwrap();
         log.keep(
             "th1",
             after(&["a"]),
             &question("q1", "completed", Some("Red")),
         );
-        assert!(log.path.is_dir());
+        assert!(log.file.path().is_dir());
     }
 }

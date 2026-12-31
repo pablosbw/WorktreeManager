@@ -630,10 +630,10 @@ fn a_test_run_shows_a_placeholder_for_the_issue_branch() {
 }
 
 /// `origin` has the branch, but stops answering after `answers` queries.
-fn origin_lost_after(answers: usize, out: Option<GithubFailure>) -> Arc<FakeForge> {
+fn origin_lost_after(answers: usize, out: Option<ServiceFailure>) -> Arc<FakeForge> {
     Arc::new(FakeForge {
         remote_head: Some("abc".into()),
-        remote_error: Some(github_error(GithubFailure::Transient)),
+        remote_error: Some(github_error(ServiceFailure::Transient)),
         remote_answers: answers,
         out: out.map(github_error),
         ..FakeForge::at("abc")
@@ -657,7 +657,7 @@ fn creations(bridge: &FakeBridge) -> usize {
 
 #[test]
 fn a_task_whose_origin_cannot_be_read_waits_for_github_before_creating_anything() {
-    let forge = origin_lost_after(0, Some(GithubFailure::Transient));
+    let forge = origin_lost_after(0, Some(ServiceFailure::Transient));
     let bridge = Arc::new(tasks_bridge(Vec::new()));
     let run = triaged("");
     let effects = vec![Effect::TaskCreate(review())];
@@ -665,7 +665,7 @@ fn a_task_whose_origin_cannot_be_read_waits_for_github_before_creating_anything(
 
     let (published, recorded) = run.try_publish(&mut held, 1, effects.clone());
 
-    assert_eq!(published.unwrap_err().kind, BlockKind::Unreachable);
+    assert_eq!(published.unwrap_err().block.kind, BlockKind::Unreachable);
     assert_eq!(recorded, []);
     assert!(held.take_task().is_none());
     assert_eq!(creations(&bridge), 0);
@@ -696,12 +696,12 @@ fn a_task_created_before_github_went_out_is_reused_when_it_is_back() {
     let run = triaged("");
     let effects = vec![Effect::TaskCreate(review())];
     let bridge = Arc::new(tasks_bridge(Vec::new()));
-    let forge = origin_lost_after(1, Some(GithubFailure::Transient));
+    let forge = origin_lost_after(1, Some(ServiceFailure::Transient));
 
     let (published, recorded) =
         run.try_publish(&mut publisher(&forge, &bridge), 1, effects.clone());
 
-    assert_eq!(published.unwrap_err().kind, BlockKind::Unreachable);
+    assert_eq!(published.unwrap_err().block.kind, BlockKind::Unreachable);
     assert_eq!(recorded, []);
     assert_eq!(creations(&bridge), 1);
 
@@ -714,10 +714,10 @@ fn a_task_created_before_github_went_out_is_reused_when_it_is_back() {
 }
 
 /// How a creation that fails in the app ends while GitHub is out.
-fn failed_creation(effect: TaskCreateEffect) -> Result<StepReport, AgentBlock> {
+fn failed_creation(effect: TaskCreateEffect) -> Result<StepReport, Box<ServiceOut>> {
     let forge = Arc::new(FakeForge {
         remote_head: Some("abc".into()),
-        out: Some(github_error(GithubFailure::Transient)),
+        out: Some(github_error(ServiceFailure::Transient)),
         ..FakeForge::at("abc")
     });
     let bridge = Arc::new(FakeBridge::answering(|method, _| match method {
@@ -733,7 +733,7 @@ fn failed_creation(effect: TaskCreateEffect) -> Result<StepReport, AgentBlock> {
 
 #[test]
 fn a_checkout_of_origin_that_fails_while_github_is_out_waits() {
-    let block = failed_creation(review()).unwrap_err();
+    let block = failed_creation(review()).unwrap_err().block;
     assert_eq!(block.kind, BlockKind::Unreachable);
 }
 
@@ -747,4 +747,59 @@ fn a_creation_that_needs_nothing_from_origin_fails_even_while_github_is_out() {
         report.unwrap().cause.as_deref(),
         Some("create_failed happened")
     );
+}
+
+fn unreachable_linear() -> Value {
+    linear_failure(json!({ "service": "linear", "failure": "transient" }))
+}
+
+/// How `effect` ends when Linear does not answer `method`, with how many tasks it created.
+fn created_without_linear(
+    method: &'static str,
+    effect: TaskCreateEffect,
+) -> (Result<StepReport, Box<ServiceOut>>, usize) {
+    let answers = tasks_bridge(Vec::new());
+    let mut other_workspace = workspaces()[1].clone();
+    other_workspace["id"] = json!("w2");
+    let bridge = Arc::new(FakeBridge::answering(move |called, params| {
+        if called == method {
+            unreachable_linear()
+        } else if called == "workspace.list" {
+            ok(json!([other_workspace]))
+        } else {
+            answers.call(called, params.clone())
+        }
+    }));
+    let linear = Arc::new(FakeLinear::out(ServiceFailure::Transient));
+    let mut publisher = publisher_with(&origin_back(), &bridge, &linear);
+    let mut run = triaged("ENG-7");
+    run.taskless = true;
+    let (published, recorded) =
+        run.try_publish(&mut publisher, 1, vec![Effect::TaskCreate(effect)]);
+    assert_eq!(recorded, []);
+    (published, creations(&bridge))
+}
+
+#[test]
+fn a_task_waits_for_the_linear_of_its_own_workspace_to_name_its_branch() {
+    let (published, created) = created_without_linear(
+        "linear.issue",
+        TaskCreateEffect {
+            branch: None,
+            ..review()
+        },
+    );
+
+    let out = published.unwrap_err();
+    assert_eq!(out.service, linear("w2"));
+    assert_eq!(out.block.kind, BlockKind::Unreachable);
+    assert_eq!(created, 0);
+}
+
+#[test]
+fn a_task_linear_could_not_link_waits_for_it() {
+    let (published, created) = created_without_linear("task.link-issue", review());
+
+    assert_eq!(published.unwrap_err().service, linear("w2"));
+    assert_eq!(created, 1);
 }

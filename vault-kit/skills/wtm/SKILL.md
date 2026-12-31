@@ -5,7 +5,7 @@ description: Use WorktreeManager (the `wtm` CLI) for every worktree, branch-per-
 
 # WorktreeManager
 
-WorktreeManager (WTM) owns worktrees. A **workspace** groups peer repositories; a **task** is one branch with one worktree per participating repository, optionally linked to a Linear issue, with a task log in the user's vault. The app only knows what goes through it, so worktrees made elsewhere are invisible to it and leak on deletion.
+WorktreeManager (WTM) owns worktrees. A **workspace** groups peer repositories; a **task** is one branch with one worktree per participating repository, optionally linked to a Linear issue or ClickUp task, with a task log in the user's vault. The app only knows what goes through it, so worktrees made elsewhere are invisible to it and leak on deletion.
 
 ## Prefer WTM over ad hoc worktrees
 
@@ -31,6 +31,7 @@ wtm linear issue-create --input issue.json   # {"workspaceId","id","team","title
 wtm linear issue-start WOR-123 --workspace <id>   # move it to In Progress if it has not started
 wtm task link-issue <id> --issue WOR-123
 wtm task open <id>                       # show the task in the app
+wtm task browse <id> <url>               # show the task with a web page, such as its dev server, in its browser panel (the default browser if it opens in an external editor)
 wtm task pin|unpin <id>
 wtm task reorder <id> --to <task_id>     # move a pinned task to another pinned task's place
 wtm task snooze <id> --until tomorrow|next-week|<date>   # wtm task unsnooze <id> undoes it
@@ -41,6 +42,7 @@ wtm task pr-ready <id> --pr <url>        # mark a draft PR of its Linear issue r
 wtm task note <id>                       # path of the task note, created if missing
 wtm task setup <id>                      # setup steps per repository and those waiting for review in the app
 wtm task setup-retry <id> [--repo <id>] [--detected]   # wtm task setup-stop <id> stops a running script
+wtm task start <id> [--repo <id>] [--variant <name>]        # run the repository's start script (dev server); start-status <id> lists them, start-stop <id> stops one
 wtm task conversations <id>              # its agents' conversations: id, agent, title, open tab
 wtm task conversation-rename <id> <conversation> --title <text>
 wtm task conversation-archive <id> <conversation>        # only one that is not open
@@ -62,13 +64,24 @@ wtm automation list                      # automations with their definition, er
 wtm automation get <name>                # the same for one, with its state and why it is paused
 wtm automation runs <name> [--before <run_id>] [--limit <n>]   # newest first; page with next_before
 wtm automation status <name> <run_id>    # one run: status, items and step attempts
+wtm linear teams --workspace <id>        # Linear commands use the workspace's Linear key
+wtm linear projects --workspace <id> [--team <key>]
+wtm linear project-get <name|slug|id|url> --workspace <id>   # with description, content and milestones
+wtm linear project-create --workspace <id> --input project.json
+wtm linear issue-create --workspace <id> --input issue.json
 ```
 
-Task input: `{"workspaceId":"…","branchName":"…","repoIds":["…"],"linearIssue":{"id":"<uuid>","identifier":"WOR-80","title":"…"}}`. Omit `repoIds` to include every repository. With `linearIssue`, pass Linear's exact `branchName`, and add `"startIssue":true` to move the issue to In Progress as the app does.
+Task input: `{"workspaceId":"…","branchName":"…","repoIds":["…"],"linearIssue":{"id":"<uuid>","identifier":"WOR-80","title":"…"}}`. Omit `repoIds` to include every repository. With `linearIssue`, pass Linear's exact `branchName`; an issue not started yet moves to In Progress as in the app, unless you add `"startIssue":false`.
 
 `wtm task chat` sends `--message` without a prefix by default. Include the context the agent needs in the message, or pass `--with-template` to prepend the user's configured first-prompt template. Add that flag to callers that relied on the previous default. With `--tab`, the template is never prepended, even with `--with-template`. Manual UI chats still prefill the composer.
 
 Pass `--subagent` when you launch the chat from a task's chat to work for you, such as an orchestrator starting one session per task: your chat shows each launched chat as a subagent, however the command ran (chained, in the background or with its output redirected), with its live status and a way to open it, and the new conversation links back to your chat. Continuing a tab with `--tab` links nothing new.
+
+Issue input with `--workspace`: `{"team":"ENG","title":"…","description":"<markdown>","project":"…","milestone":"…","state":"Todo","labels":["Bug"],"priority":2,"assignee":"me"}`. Only `team` and `title` are required; `assignee` defaults to `me` and `null` leaves it unassigned. The result's `id`, `identifier`, `title` and `branchName` are what `task create` takes.
+
+Project input: `{"name":"…","teams":["ENG"],"description":"<summary>","content":"<markdown>","lead":"me","status":"Planned","startDate":"2026-01-05","targetDate":"2026-03-31"}`. Only `name` and `teams` are required.
+
+Every team, project, label, state, user and status name must resolve, or nothing is created and the error names what did not.
 
 ## Find the current task
 
@@ -76,8 +89,9 @@ Match `git rev-parse --show-toplevel` against `members[].path` in `wtm task list
 
 ## Safety rules
 
-- Create, change, link and delete only when the user asked for it or agreed to a proposal. Reads are always fine.
+- Create, change, link and delete only when the user asked for it or agreed to a proposal. This includes Linear issues and projects. Reads are always fine.
 - Never retry a mutation automatically after a disconnect or timeout: an accepted operation can still finish. Re-read `wtm task list` first.
 - `--force` discards uncommitted files; use it only when the user explicitly wants to lose local changes.
 - Deleting keeps Git branches and archives notes. Report `warnings` to the user; they are not failures.
-- The CLI never accepts or returns Linear credentials; never ask for them.
+- The CLI never accepts or returns Linear or ClickUp credentials; never ask for them.
+- A workspace whose key is ClickUp's uses the same `wtm linear` commands: issues are ClickUp tasks (`CU-86abc1`, a custom ID or a URL) and `team` is a List, by ID, name or whole path from `wtm linear teams`. Repeating `issue-create` there creates another task, so check before retrying. Projects only work with Linear.

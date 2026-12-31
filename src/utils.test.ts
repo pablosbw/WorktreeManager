@@ -91,6 +91,12 @@ describe("linearIssueUrl", () => {
     expect(linearIssueUrl("WOR-84", null)).toBe("https://linear.app/issue/WOR-84");
     expect(linearIssueUrl("WOR-84")).toBe("https://linear.app/issue/WOR-84");
   });
+
+  it("links ClickUp tasks by their id, or by a custom one in its Workspace", () => {
+    expect(linearIssueUrl("CU-86abc1", "clickup:1")).toBe("https://app.clickup.com/t/86abc1");
+    expect(linearIssueUrl("CU-86abc1", "clickup")).toBe("https://app.clickup.com/t/86abc1");
+    expect(linearIssueUrl("DEV-12", "clickup:1")).toBe("https://app.clickup.com/t/1/DEV-12");
+  });
 });
 
 describe("migrateLegacyToWorkspaces", () => {

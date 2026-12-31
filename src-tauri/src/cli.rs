@@ -20,6 +20,7 @@ Usage: wtm                         Open the app
        wtm [--local] settings <list|get|set> [key] [value]
        wtm [--local] automation <operation> [name] [run_id] [options]
        wtm [--local] usage <task|issue|run> <id>
+       wtm [--local] linear <operation> [project] --workspace <id> [options]
        wtm [--local] agent event <working|waiting|done> --agent <claude|codex>
        wtm [--local] lease <operation> [options] [-- <command>]
        worktree-manager --cli [--local] ...
@@ -38,6 +39,9 @@ task create --input <file|->
 task link-issue <id> --issue <identifier>
 task open <id>                       Shows the task in the app, or its card in the list
                                      when the task opens in an external editor.
+task browse <id> <url>               Shows the task as open does and the page in its
+                                     browser panel, or in the default browser when the
+                                     task opens in an external editor.
 task pin <id>                        Pins it last among its workspace's pinned tasks.
 task unpin <id>
 task reorder <id> --to <task_id>     Moves a pinned task to that pinned task's place.
@@ -62,6 +66,13 @@ task setup-retry <id> [--repo <id>] [--detected]
                                      script. --repo may be omitted with one repository.
                                      Setup needing approval still waits for the app.
 task setup-stop <id> [--repo <id>]   Stops a running setup script.
+task start <id> [--repo <id>] [--variant <name>]
+                                     Runs a repository's start script and leaves it
+                                     running; prints waiting when the script still
+                                     needs approval in the app.
+task start-status <id>               The task's repositories with a start script, each
+                                     with its status, or null before it is started.
+task start-stop <id> [--repo <id>]   Stops the start script and its processes.
 task chat <id> --agent <id> --message <text|@file> [--model <m>] [--effort <e>]
           [--name <name>] [--tab <tab>] [--with-template] [--schema <file> --wait] [--wait]
           [--subagent]
@@ -123,7 +134,8 @@ task rewind <id> <message> <conversation|code|both> [--tab <tab>] [--confirm <to
                                      pass as --confirm. The agent must be idle.
 task delete <id> <--keep-worktrees|--delete-worktrees> [--force] [--skip-teardown]
 linear issue-create --input <file|->  Creates a Linear issue assigned to you and prints
-                                     it with its branch name.
+                                     it with its branch name. Every linear command uses
+                                     ClickUp in a workspace that has a ClickUp key.
 linear issue-start <issue> --workspace <id>
                                      Moves an issue not started yet to In Progress.
 usage task <id>                      Tokens of the task's agents per model, what the cache
@@ -171,10 +183,10 @@ automation archive <name> [--force]  Pauses it and hides it from the list; its
                                      automations mention its name.
 automation unarchive <name>          Lists it again, still paused.
 automation migrate <name> [--apply | --undo]
-                                     Shows the routine a campaign would become, or
-                                     what has no translation. --apply changes the
-                                     definition and keeps the campaign beside it;
-                                     --undo goes back to it.
+                                     Campaigns are being retired: shows the routine
+                                     one would become, or what has no translation.
+                                     --apply changes the definition and keeps the
+                                     campaign beside it; --undo goes back to it.
 automation items <name>              Campaign items, the newest of each id.
 automation next <name>               Campaigns: grant one more item and start a
                                      selection pass; pending items keep going.
@@ -229,6 +241,16 @@ automation cancel <run_id>           Stops a queued, starting, running or interr
                                      progress stop and runs it called are canceled.
                                      Tasks, PRs and issues stay; never counts
                                      toward the auto-pause.
+linear teams --workspace <id>
+linear projects --workspace <id> [--team <key>]
+                                     Projects, most recently updated first.
+linear project-get <project> --workspace <id>
+                                     By name, slug id, id or Linear URL; with its
+                                     description, content and milestones.
+linear project-create --workspace <id> --input <file|->
+linear issue-create --workspace <id> --input <file|->
+                                     With --workspace, takes project, labels, state and
+                                     more; every name must resolve or nothing is created.
 agent event <state> --agent <name>   Agent hook: reads the hook JSON from stdin,
                                      prints nothing and always exits 0.
 lease run --pool <name> [--holder <key>] [--values <v,…>] -- <command> [args]
@@ -250,19 +272,34 @@ Workspace update accepts name, repos (replacement list), linearOrgUrlKey (or nul
 firstPromptTemplate (or null; replaces the global first-prompt template).
 Task input: {"workspaceId":"...","branchName":"feature", "repoIds":["..."]}
 Optional linearIssue: {"id":"uuid","identifier":"WOR-80","title":"Local CLI"}.
-With it, "startIssue":true also moves the issue to In Progress, as the app does.
+With it, an issue not started yet moves to In Progress, as in the app;
+"startIssue":false leaves it as is.
 Use Linear's exact branchName alongside linearIssue. Without it, branch names
 are namespaced under the Git username and get a suffix on collision.
 Omit repoIds to include all repositories. Creation waits for setup and does not
-open editors, or modify Linear without startIssue. Warnings indicate setup steps needing attention.
+open editors. Warnings indicate setup steps needing attention.
 Repositories declare setup and teardown scripts in .worktreemanager.toml (or
 Conductor, Superset or Cursor config); without one the app detects Doppler, Node
 and Python and installs without lifecycle scripts once its commands are approved.
+A start script in .worktreemanager.toml, such as the development server, runs only
+when asked, from the task or with task start.
 Approvals happen in the app, once per repository and again when the commands
 change; setup on a checkout not started from the default branch always waits.
 Issue input: {"workspaceId":"...","id":"uuid","team":"WOR","title":"Local CLI"}
 Optional description. The id is a new UUID the issue takes: after a failure or a
 disconnect, repeat the command with the same id to get that issue, not a duplicate.
+
+Issue input with --workspace: {"team":"ENG","title":"Fix login","description":"Markdown"}
+Optional: project (name, slug id, id or URL), milestone (needs project), state
+(team workflow state name), labels (names), priority (0 none, 1 urgent … 4 low),
+assignee ("me" by default, an email or display name, or null for nobody).
+Prints identifier, url and branchName; pass them to task create as linearIssue.
+In a ClickUp workspace, issues are tasks (CU-86abc1, a custom ID or a URL) and team is
+a List: its ID, name or whole path, as linear teams prints them. Repeating issue-create
+there creates another task. Projects and milestones only work with Linear.
+Project input: {"name":"Checkout v2","teams":["ENG"]}
+Optional: description (summary), content (Markdown), lead ("me", email or name),
+status (project status name, e.g. Planned), startDate and targetDate (YYYY-MM-DD).
 
 Examples:
   wtm
@@ -275,6 +312,8 @@ Examples:
   wtm task delete TASK_ID --delete-worktrees
   wtm automation runs babysitter --limit 5
   wtm settings set typography '{"code":{"size":13}}'
+  wtm linear projects --workspace WORKSPACE_ID --team ENG
+  wtm linear issue-create --workspace WORKSPACE_ID --input issue.json
 
 --local targets isolated development; default targets the installed/shared app.
 --force only works with --delete-worktrees and discards uncommitted files.
@@ -312,6 +351,12 @@ fn parse(args: &[String]) -> Result<Arguments, String> {
                     json!(args.next().ok_or("--workspace requires an ID")?),
                 );
             }
+            "--team" if !params.contains_key("team") => {
+                params.insert(
+                    "team".into(),
+                    json!(args.next().ok_or("--team requires a team key")?),
+                );
+            }
             "--issue" if !params.contains_key("issue") => {
                 params.insert(
                     "issue".into(),
@@ -325,7 +370,7 @@ fn parse(args: &[String]) -> Result<Arguments, String> {
                 );
             }
             "--model" | "--effort" | "--name" | "--title" | "--until" | "--to" | "--repo"
-            | "--pr" | "--confirm"
+            | "--variant" | "--pr" | "--confirm"
                 if !params.contains_key(&arg[2..]) =>
             {
                 let value = args.next().ok_or(format!("{arg} requires a value"))?;
@@ -475,7 +520,8 @@ fn parse(args: &[String]) -> Result<Arguments, String> {
             (&[], false, &[])
         }
         "workspace.get" => (&["id"], false, &[]),
-        "workspace.create" | "task.create" | "linear.issue-create" => (&[], true, &[]),
+        "workspace.create" | "task.create" => (&[], true, &[]),
+        "linear.issue-create" => (&[], true, &["workspaceId"]),
         "workspace.update" => (&["id"], true, &[]),
         "workspace.delete" | "task.delete" => (
             &["id"],
@@ -505,15 +551,19 @@ fn parse(args: &[String]) -> Result<Arguments, String> {
             ],
         ),
         "workspace.select" | "task.open" | "task.pin" | "task.unpin" | "task.unsnooze"
-        | "task.note" | "task.setup" | "task.tabs" | "task.conversations" => (&["id"], false, &[]),
+        | "task.note" | "task.setup" | "task.start-status" | "task.tabs" | "task.conversations" => {
+            (&["id"], false, &[])
+        }
         "workspace.reorder" | "task.reorder" => (&["id"], false, &["to"]),
+        "task.browse" => (&["id", "url"], false, &[]),
         "task.snooze" => (&["id"], false, &["until"]),
         "task.move" => (&["id", "section"], false, &[]),
         "task.auto-finish" => (&["id", "state"], false, &[]),
         "task.rename" => (&["id"], false, &["title"]),
         "task.pr-ready" => (&["id"], false, &["pr"]),
         "task.setup-retry" => (&["id"], false, &["repo", "detected"]),
-        "task.setup-stop" => (&["id"], false, &["repo"]),
+        "task.start" => (&["id"], false, &["repo", "variant"]),
+        "task.setup-stop" | "task.start-stop" => (&["id"], false, &["repo"]),
         "task.attention" => (&[], false, &["direction"]),
         "task.tab-close" => (&["id", "tab"], false, &[]),
         "task.conversation" => (&["id", "conversation"], false, &["agent"]),
@@ -554,6 +604,10 @@ fn parse(args: &[String]) -> Result<Arguments, String> {
         "automation.hand-back" => (&["runId"], false, &["item", "note"]),
         "automation.retry" => (&["runId"], false, &["item", "definition", "from"]),
         "automation.cancel" => (&["runId"], false, &[]),
+        "linear.teams" => (&[], false, &["workspaceId"]),
+        "linear.projects" => (&[], false, &["workspaceId", "team"]),
+        "linear.project-get" => (&["project"], false, &["workspaceId"]),
+        "linear.project-create" => (&[], true, &["workspaceId"]),
         _ => return Err("Unknown operation; see --help".into()),
     };
     if words.len() != 2 + positional.len()
@@ -644,6 +698,12 @@ fn parse(args: &[String]) -> Result<Arguments, String> {
     }
     if method == "task.auto-finish" && !["on", "off"].contains(&word(&params, "state")) {
         return Err("Provide on or off".into());
+    }
+    if method.starts_with("linear.")
+        && method != "linear.issue-create"
+        && !params.contains_key("workspaceId")
+    {
+        return Err("Provide --workspace with the workspace whose Linear key to use".into());
     }
     if method == "task.link-issue" && !params.contains_key("issue") {
         return Err("Provide --issue with a Linear issue identifier".into());
@@ -1247,6 +1307,41 @@ mod tests {
             "linear issue-start WOR-1",
             "linear issue-start --workspace w1",
             "linear issue-state WOR-1",
+        ] {
+            assert!(parse(&args(invalid)).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn parses_linear_commands_with_the_workspace_and_their_input() {
+        let projects = parse(&args("linear projects --workspace w1 --team ENG")).unwrap();
+        assert_eq!(projects.method, "linear.projects");
+        assert_eq!(
+            Value::Object(projects.params),
+            json!({ "workspaceId": "w1", "team": "ENG" })
+        );
+        let project = parse(&args("--local linear project-get checkout --workspace w1")).unwrap();
+        assert_eq!(
+            Value::Object(project.params),
+            json!({ "workspaceId": "w1", "project": "checkout" })
+        );
+        let issue = parse(&args("linear issue-create --workspace w1 --input -")).unwrap();
+        assert_eq!(issue.method, "linear.issue-create");
+        assert_eq!(issue.input.as_deref(), Some("-"));
+        assert!(parse(&args("linear teams --workspace w1")).is_ok());
+        assert!(parse(&args("linear project-create --workspace w1 --input p.json")).is_ok());
+        assert_eq!(
+            parse(&args("linear teams")).err().as_deref(),
+            Some("Provide --workspace with the workspace whose Linear key to use")
+        );
+        for invalid in [
+            "linear projects --workspace w1 --team",
+            "linear projects --workspace w1 --team A --team B",
+            "linear project-get --workspace w1",
+            "linear issue-create --workspace w1",
+            "linear teams --workspace w1 --team ENG",
+            "linear issue-upsert --workspace w1",
+            "task list --team ENG",
         ] {
             assert!(parse(&args(invalid)).is_err(), "{invalid}");
         }
@@ -2156,6 +2251,11 @@ mod tests {
                 json!({ "id": "w1", "to": "w2" }),
             ),
             ("task open t1", "task.open", json!({ "id": "t1" })),
+            (
+                "task browse t1 http://localhost:3000/",
+                "task.browse",
+                json!({ "id": "t1", "url": "http://localhost:3000/" }),
+            ),
             ("task pin t1", "task.pin", json!({ "id": "t1" })),
             ("task unpin t1", "task.unpin", json!({ "id": "t1" })),
             (
@@ -2199,6 +2299,21 @@ mod tests {
             (
                 "task setup-stop t1",
                 "task.setup-stop",
+                json!({ "id": "t1" }),
+            ),
+            (
+                "task start t1 --repo r1 --variant Web",
+                "task.start",
+                json!({ "id": "t1", "repo": "r1", "variant": "Web" }),
+            ),
+            (
+                "task start-status t1",
+                "task.start-status",
+                json!({ "id": "t1" }),
+            ),
+            (
+                "task start-stop t1",
+                "task.start-stop",
                 json!({ "id": "t1" }),
             ),
         ] {

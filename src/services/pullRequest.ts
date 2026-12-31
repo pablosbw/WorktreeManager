@@ -14,12 +14,13 @@ export async function openCreatePr(branchName: string, member: TaskMember): Prom
   }
 }
 
-/** Open the Linear-attached PR for this member repo, or GitHub's create-PR compare URL. */
+/** Open the issue's PR for this member repo, or GitHub's create-PR compare URL. */
 export async function openPrForMember(
   task: Task,
   member: TaskMember,
   workspace: Workspace
 ): Promise<boolean> {
+  taskLinearStore.track([task]);
   await Promise.all([
     task.linearIssueId
       ? taskLinearStore.refreshIssues(workspace, [task.linearIssueId]).catch(() => undefined)

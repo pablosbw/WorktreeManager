@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import {
   AutomationEntry,
   MigrationPreview,
@@ -15,10 +15,15 @@ import { Button } from "../ui/Button";
 interface AutomationMigrationProps {
   entry: AutomationEntry;
   onChanged: () => void;
+  previewsOnOpen?: boolean;
 }
 
 /** Turns a campaign into a routine after showing the change, and back into the campaign it was. */
-export function AutomationMigration({ entry, onChanged }: AutomationMigrationProps) {
+export function AutomationMigration({
+  entry,
+  onChanged,
+  previewsOnOpen = false,
+}: AutomationMigrationProps) {
   const [preview, setPreview] = useState<MigrationPreview | null>(null);
   const [goingBack, setGoingBack] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
@@ -60,6 +65,11 @@ export function AutomationMigration({ entry, onChanged }: AutomationMigrationPro
       else setPreview(shown);
     });
 
+  const showOnOpen = useEffectEvent(() => void show());
+  useEffect(() => {
+    if (previewsOnOpen) showOnOpen();
+  }, [previewsOnOpen]);
+
   const migrate = (hash: string) =>
     act(async () => finish(await applyAutomationMigration(entry.name, hash), "campaign"));
 
@@ -74,14 +84,10 @@ export function AutomationMigration({ entry, onChanged }: AutomationMigrationPro
         <div className="space-y-3" role="group" aria-label="Migration to routine">
           <PointList points={preview.notes} />
           <div className="flex gap-2">
-            <Button
-              className="h-7 px-3 text-xs"
-              loading={busy}
-              onClick={() => void migrate(preview.hash)}
-            >
+            <Button size="sm" loading={busy} onClick={() => void migrate(preview.hash)}>
               Migrate to routine
             </Button>
-            <Button variant="ghost" className="h-7 px-3 text-xs" disabled={busy} onClick={close}>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={close}>
               Keep the campaign
             </Button>
           </div>
@@ -96,21 +102,21 @@ export function AutomationMigration({ entry, onChanged }: AutomationMigrationPro
           <span className="text-text-secondary">
             Restore the campaign it was? The routine is kept beside it.
           </span>
-          <Button className="h-7 px-3 text-xs" loading={busy} onClick={() => void goBack()}>
+          <Button size="sm" loading={busy} onClick={() => void goBack()}>
             Go back to campaign
           </Button>
-          <Button variant="ghost" className="h-7 px-3 text-xs" disabled={busy} onClick={close}>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={close}>
             Keep the routine
           </Button>
         </div>
       ) : entry.wasCampaign ? (
-        <Button variant="secondary" className="h-7 px-3 text-xs" onClick={() => setGoingBack(true)}>
+        <Button variant="secondary" size="sm" onClick={() => setGoingBack(true)}>
           Go back to campaign
         </Button>
       ) : (
         <Button
           variant="secondary"
-          className="h-7 px-3 text-xs"
+          size="sm"
           loading={busy}
           title="Shows the change before applying it"
           onClick={() => void show()}

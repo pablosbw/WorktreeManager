@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { LinearService } from "../services/linear";
+import { issueTracker } from "../services/issueTracker";
 import { Workspace } from "../types";
 
 export function useLinearOrgKeyBackfill(
@@ -18,7 +18,7 @@ export function useLinearOrgKeyBackfill(
     void (async () => {
       for (const w of pending) {
         attemptedRef.current.add(w.id);
-        const urlKey = await new LinearService(w.linearApiKey!).fetchOrgUrlKey();
+        const urlKey = await issueTracker(w.linearApiKey!).fetchOrgUrlKey();
         if (cancelled) return;
         if (urlKey)
           await Promise.resolve(onResolved(w.id, { linearOrgUrlKey: urlKey })).catch(() => {});

@@ -135,7 +135,7 @@ describe("task list actions", () => {
 
 describe("navigation", () => {
   it("shows tasks and workspaces through the app", async () => {
-    const navigation = { openTask: vi.fn(), selectWorkspace: vi.fn() };
+    const navigation = { openTask: vi.fn(), browse: vi.fn(), selectWorkspace: vi.fn() };
     expect(await call("task.open", { id: "t1" }, { navigation })).toMatchObject({
       data: { id: "t1" },
     });
@@ -147,6 +147,19 @@ describe("navigation", () => {
       failure("not_found")
     );
     expect(await call("task.open", { id: "t1" })).toMatchObject(failure("app_not_ready"));
+  });
+
+  it("shows a web page in a task's browser", async () => {
+    const navigation = { openTask: vi.fn(), browse: vi.fn(), selectWorkspace: vi.fn() };
+    const url = "http://localhost:3000/";
+    expect(await call("task.browse", { id: "t1", url }, { navigation })).toMatchObject({
+      data: { id: "t1" },
+    });
+    expect(navigation.browse).toHaveBeenCalledWith(state.tasks[0], url);
+    expect(
+      await call("task.browse", { id: "t1", url: "file:///etc/passwd" }, { navigation })
+    ).toMatchObject(failure("invalid_params"));
+    expect(navigation.browse).toHaveBeenCalledOnce();
   });
 
   it("moves a workspace to another one's place", async () => {
@@ -233,6 +246,26 @@ describe("task setup", () => {
       failure("invalid_params")
     );
     expect(rerun).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts, reports and stops a repository's start script without approving it", async () => {
+    const start = vi
+      .spyOn(operations, "startRepo")
+      .mockResolvedValue({ repoId: "r1", repoName: "r1", status: "waiting", run: 0 });
+    const stop = vi.spyOn(operations, "stopRepoStart").mockResolvedValue(undefined);
+    const listed = [{ repoId: "r1", repoName: "r1", status: null }];
+    vi.spyOn(operations, "listRepoStarts").mockResolvedValue(listed);
+    expect(await call("task.start", { id: "t1", variant: "Web" })).toMatchObject({
+      ok: true,
+      data: { taskId: "t1", repoId: "r1", status: "waiting" },
+    });
+    expect(start).toHaveBeenCalledExactlyOnceWith("t1", "r1", { variant: "Web" });
+    expect(await call("task.start-status", { id: "t1" })).toMatchObject({ data: listed });
+    expect(await call("task.start-stop", { id: "t2", repo: "r2" })).toMatchObject({
+      data: { taskId: "t2", repoId: "r2", stopping: true },
+    });
+    expect(stop).toHaveBeenCalledExactlyOnceWith("t2", "r2");
+    expect(await call("task.start", { id: "t2" })).toMatchObject(failure("invalid_params"));
   });
 
   it("stops only a running setup script", async () => {

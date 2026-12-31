@@ -18,6 +18,8 @@ mod codex_hooks;
 mod elicitation_tests;
 
 pub use pastes::purge_stale_chat_pastes;
+#[cfg(test)]
+mod conformance_tests;
 mod conversations;
 mod detail;
 mod file_preview;
@@ -57,7 +59,9 @@ pub use codex::set_app_version;
 pub(crate) use conversations::ConversationFork;
 pub use headless::HeadlessRequest;
 pub use interrupted::record_interrupted_sessions;
-pub(crate) use model::{ChatItem, ItemKind, PlanUsage, Question, QuestionOption, UsageWindow};
+pub(crate) use model::{
+    resume_failure, ChatItem, ItemKind, PlanUsage, Question, QuestionOption, UsageWindow,
+};
 pub use preferences::ModelSelection;
 pub(crate) use sessions::{exchange, truncate, SessionList, SessionSummary, LIST_LIMIT};
 
@@ -94,6 +98,8 @@ const STDERR_TAIL: usize = 4096;
 /// A process that left a child holding its stderr never reaches EOF; past this wait its failure is
 /// reported with the stderr read so far.
 const STDERR_DRAIN_WAIT: Duration = Duration::from_secs(2);
+const SETTING_WAIT: Duration = Duration::from_secs(10);
+const SETTING_POLL: Duration = Duration::from_millis(20);
 const PENDING_CHECK_MIN: Duration = Duration::from_millis(10);
 const PENDING_CHECK_MAX: Duration = Duration::from_secs(1);
 
@@ -205,6 +211,8 @@ struct Shared {
     history_busy: bool,
     /// The conversation from another agent that this one continues.
     handoff: Option<Handoff>,
+    /// Whether its conversation is kept as one that holds messages, once the agent reported it.
+    written: Option<bool>,
     /// How an unattended session resolves requests no one answers.
     pending_resolution: Option<PendingResolution>,
     pending_deadlines: HashMap<String, Instant>,
@@ -219,7 +227,26 @@ struct Shared {
 }
 
 type Notify = Arc<dyn Fn(ChatActivity) + Send + Sync>;
-type Remember = Arc<dyn Fn(String) + Send + Sync>;
+type Remember = Arc<dyn Fn(KeptConversation) + Send + Sync>;
+
+/// The conversation a session is on, for its task to resume.
+struct KeptConversation {
+    id: String,
+    written: bool,
+}
+
+/// Someone wrote in the conversation itself, beyond what it carries from another agent.
+fn has_messages(items: &[model::ChatItem]) -> bool {
+    let mut own = items.iter().filter(|item| item.origin.is_none());
+    own.any(|item| item.kind == ItemKind::User)
+}
+
+/// The agent resumed a conversation and its history shows that nobody wrote in it.
+fn replays_no_message(events: &[ChatEvent]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, ChatEvent::Items { items } if !has_messages(items)))
+}
 
 const QUESTION_ANCHORS: usize = 16;
 
@@ -250,6 +277,7 @@ impl Shared {
             history_reply: None,
             history_busy: false,
             handoff: None,
+            written: None,
             pending_resolution: None,
             pending_deadlines: HashMap::new(),
             questions: None,
@@ -319,7 +347,22 @@ impl Shared {
         }
     }
 
-    fn commit(&mut self, mut out: ProviderOutput, conversation: &dyn Fn(String), notify: &Notify) {
+    fn keep_as_written(&mut self, conversation: &dyn Fn(KeptConversation)) {
+        if self.written == Some(true) {
+            return;
+        }
+        if let Some(id) = self.turns.conversation().map(String::from) {
+            self.written = Some(true);
+            conversation(KeptConversation { id, written: true });
+        }
+    }
+
+    fn commit(
+        &mut self,
+        mut out: ProviderOutput,
+        conversation: &dyn Fn(KeptConversation),
+        notify: &Notify,
+    ) {
         if out.completes_turn || out.blocked.is_some() {
             self.snapshot.blocked = out.blocked;
         }
@@ -350,6 +393,7 @@ impl Shared {
             self.snapshot.status = ChatStatus::Busy;
             self.notify_change(before, notify);
             self.turns.start_turn();
+            self.keep_as_written(conversation);
         }
         let mut write_failure = None;
         for line in out.writes {
@@ -385,7 +429,11 @@ impl Shared {
         }
         let fork_source = out.conversation.and_then(|id| {
             let previous = self.turns.change_conversation(id.clone());
-            conversation(id);
+            let resumed = previous.as_ref() == Some(&id);
+            let known = self.written.filter(|_| resumed);
+            let written = known.unwrap_or(resumed && !replays_no_message(&out.events));
+            self.written = Some(written);
+            conversation(KeptConversation { id, written });
             previous
         });
         for mut event in out.events {
@@ -451,7 +499,12 @@ impl Shared {
 
     /// Resolves every request still pending past its deadline with the unattended default and
     /// records it for the Inbox.
-    fn resolve_unanswered(&mut self, now: Instant, conversation: &dyn Fn(String), notify: &Notify) {
+    fn resolve_unanswered(
+        &mut self,
+        now: Instant,
+        conversation: &dyn Fn(KeptConversation),
+        notify: &Notify,
+    ) {
         let Some(resolution) = self.pending_resolution else {
             return;
         };
@@ -485,7 +538,12 @@ impl Shared {
     }
 
     /// Compacts once per idle period, only while nothing runs or waits on the user.
-    fn compact_if_idle(&mut self, now: SystemTime, conversation: &dyn Fn(String), notify: &Notify) {
+    fn compact_if_idle(
+        &mut self,
+        now: SystemTime,
+        conversation: &dyn Fn(KeptConversation),
+        notify: &Notify,
+    ) {
         let (Some(idle_since), Some(cache_ttl)) =
             (self.idle_since, self.provider.prompt_cache_ttl())
         else {
@@ -513,7 +571,7 @@ fn watch_idle(
     shared: &Mutex<Shared>,
     enabled: &idle_compaction::Enabled,
     interval: Duration,
-    conversation: &dyn Fn(String),
+    conversation: &dyn Fn(KeptConversation),
     notify: &Notify,
 ) {
     loop {
@@ -533,7 +591,7 @@ fn watch_idle(
 fn watch_unanswered(
     shared: &Mutex<Shared>,
     timeout: Duration,
-    conversation: &dyn Fn(String),
+    conversation: &dyn Fn(KeptConversation),
     notify: &Notify,
 ) {
     let interval = timeout.clamp(PENDING_CHECK_MIN, PENDING_CHECK_MAX);
@@ -553,7 +611,7 @@ fn watch_unanswered(
 fn watch_side_channel(
     shared: &Mutex<Shared>,
     signals: &std::sync::mpsc::Receiver<()>,
-    conversation: &dyn Fn(String),
+    conversation: &dyn Fn(KeptConversation),
     notify: &Notify,
 ) {
     loop {
@@ -840,6 +898,24 @@ impl ChatSession {
         Ok(result)
     }
 
+    /// Waits for the agent to take or refuse the settings it was asked to change, so what the
+    /// controls show is what it runs with.
+    fn wait_configured(&self, deadline: Instant) -> Result<(), String> {
+        loop {
+            let settled = {
+                let state = self.shared.lock().unwrap();
+                !state.provider.configuring() || !state.snapshot.status.is_live()
+            };
+            if settled {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err("The agent has not confirmed the change".into());
+            }
+            thread::sleep(SETTING_POLL);
+        }
+    }
+
     fn send(&self, text: &str, images: &[ChatImage]) -> Result<(), String> {
         let mut state = self.shared.lock().unwrap();
         if state.history_busy || !state.snapshot.status.is_live() {
@@ -935,6 +1011,10 @@ impl ChatSession {
         published.clone()
     }
 
+    fn publish(&self, state: &Shared) {
+        *self.published.lock().unwrap() = state.activity();
+    }
+
     fn conversation(&self) -> Option<String> {
         self.shared
             .lock()
@@ -981,6 +1061,7 @@ impl ChatSession {
             ) {
                 snapshot.apply(&event);
             }
+            self.publish(&state);
             std::mem::take(&mut state.shells)
         };
         drop(shells);
@@ -1266,9 +1347,14 @@ fn handoff_store<R: Runtime>(app: &AppHandle<R>) -> Result<HandoffStore, String>
         .map_err(|e| format!("app data dir: {e}"))
 }
 
-/// Forgets what chat checkpoints cache about worktrees that were removed.
-pub fn forget_removed_worktrees(app_data: &Path, paths: &[String]) {
-    checkpoints::Checkpoints::new(app_data).forget_folders(paths);
+pub use checkpoints::canonical_location;
+
+pub fn forget_checkpoints(app_data: &Path, folders: &[String]) -> Result<(), String> {
+    checkpoints::Checkpoints::new(app_data).forget_folders(folders)
+}
+
+pub fn forget_questions(app_data: &Path, task_id: &str) -> Result<(), String> {
+    questions::QuestionLog::new(app_data).forget_task(task_id)
 }
 
 fn canonical(path: &str) -> String {
@@ -1334,7 +1420,7 @@ fn session_setup<R: Runtime>(
         idle_compaction: (target.owner.origin == ChatOrigin::User && !target.owner.is_side())
             .then(|| idle_compaction::enabled_by(app)),
         pending_resolution,
-        questions: Some(questions::QuestionLog::new(&app_data)),
+        questions: Some(questions::QuestionLog::new(&app_data).for_task(&target.owner.task_id)),
     })
 }
 
@@ -1358,7 +1444,11 @@ fn remember_conversation(
     if task_id.is_empty() || target.owner.is_side() {
         return Arc::new(|_| {});
     }
-    Arc::new(move |conversation_id| {
+    Arc::new(move |kept| {
+        let KeptConversation {
+            id: conversation_id,
+            written,
+        } = kept;
         if let Some(link) = &handoff_link {
             handoffs.link(&task_id, &agent, &conversation_id, link);
         }
@@ -1366,6 +1456,7 @@ fn remember_conversation(
             conversation_id,
             cwd: cwd.clone(),
             fork: None,
+            written,
         };
         if let Err(error) = store.remember(&task_id, &slot, conversation) {
             log::warn!("could not remember chat conversation: {error}");
@@ -1567,16 +1658,16 @@ pub async fn chat_open<R: Runtime>(
     let cwd = target.cwd().to_string();
     let extra_dirs = target.extra_dirs();
     let store = conversation_store(&app)?;
-    let pinned = mode != OpenMode::Fresh && conversation.is_some();
-    let resume = match (mode, conversation) {
-        (OpenMode::Fresh, _) => None,
-        (_, Some(conversation)) => Some(conversation),
-        _ => store.get(&task_id, &slot, &cwd),
+    let picked = conversation.is_some();
+    let remembered = store.entry(&task_id, &slot, &cwd);
+    let resume = match mode {
+        OpenMode::Fresh => None,
+        _ => conversation.or_else(|| Some(remembered.as_ref()?.conversation_id.clone())),
     };
-    let fork = store
-        .entry(&task_id, &slot, &cwd)
-        .filter(|entry| Some(&entry.conversation_id) == resume.as_ref())
-        .and_then(|entry| entry.fork);
+    let resumed = remembered.filter(|entry| Some(&entry.conversation_id) == resume.as_ref());
+    let written = resumed.as_ref().is_some_and(|entry| entry.written);
+    let pinned = resume.is_some() && (picked || written);
+    let fork = resumed.and_then(|entry| entry.fork);
     let expected_conversation = resume.clone();
 
     let (launch, handoff) = {
@@ -1669,24 +1760,29 @@ pub fn chat_send<R: Runtime>(
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn chat_configure<R: Runtime>(
+#[tauri::command]
+pub async fn chat_configure<R: Runtime>(
     app: AppHandle<R>,
-    registry: State<'_, ChatRegistry>,
     task_id: String,
     agent: String,
     setting: ChatSetting,
     tab: Option<String>,
 ) -> Result<(), String> {
-    registry.with_session(&task_id, &tabs::slot(&agent, tab.as_deref()), |session| {
+    blocking(move || {
+        let slot = tabs::slot(&agent, tab.as_deref());
+        let session = app
+            .state::<ChatRegistry>()
+            .with_session(&task_id, &slot, |session| Ok(session.clone()))?;
         session.with_provider(|provider, _, out| provider.configure(&setting, out))?;
         if matches!(setting, ChatSetting::Model(_) | ChatSetting::Effort(_)) {
+            session.wait_configured(Instant::now() + SETTING_WAIT)?;
             let state = session.shared.lock().unwrap();
             preferences::save(&app, &agent, &state.snapshot.controls)
                 .map_err(|error| format!("Could not remember the model selection: {error}"))?;
         }
         Ok(())
     })
+    .await
 }
 
 #[tauri::command(async)]
@@ -2245,7 +2341,7 @@ pub(crate) mod tests {
         let setup = SessionSetup {
             generation: 7,
             turns: Default::default(),
-            remember: Arc::new(move |id| remembered.lock().unwrap().push(id)),
+            remember: Arc::new(move |kept| remembered.lock().unwrap().push(kept.id)),
             notify: Arc::new(move |activity: ChatActivity| {
                 statuses.lock().unwrap().push(activity.status)
             }),
@@ -2753,6 +2849,15 @@ pub(crate) mod tests {
         assert_eq!(snapshot.status, ChatStatus::Exited { code: None });
         thread::sleep(Duration::from_millis(100));
         assert_eq!(*statuses.lock().unwrap(), [ChatStatus::Idle]);
+    }
+
+    #[test]
+    fn a_terminated_session_reads_as_exited_while_another_thread_holds_it() {
+        let session = spawn("sleep 60", Arc::default(), Arc::default());
+        assert!(session.status().is_live());
+        session.terminate();
+        let _held = session.shared.lock().unwrap();
+        assert_eq!(session.status(), ChatStatus::Exited { code: None });
     }
 
     #[test]
@@ -3979,6 +4084,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_conversation_has_messages_once_someone_writes_beyond_what_it_carries() {
+        let message = ChatItem::new("u1", ItemKind::User, "hello");
+        let carried = ChatItem {
+            origin: Some("codex".into()),
+            ..message.clone()
+        };
+        assert!(!has_messages(std::slice::from_ref(&carried)));
+        assert!(has_messages(&[carried, message]));
+    }
+
+    #[test]
     fn only_sessions_of_a_task_remember_their_conversation() {
         let dir = std::env::temp_dir().join(format!("wtm-chat-remember-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -3986,7 +4102,10 @@ pub(crate) mod tests {
         let remembered = |task: &str| {
             let owner = owner(task, "claude", ChatOrigin::Automation);
             let target = SessionTarget::new("s1".into(), owner, &folders).unwrap();
-            remember_conversation(&dir, &target, None)("c1".into());
+            remember_conversation(&dir, &target, None)(KeptConversation {
+                id: "c1".into(),
+                written: false,
+            });
             let cwd = target.cwd().to_string();
             ConversationStore::new(&dir).get(task, "claude#s1", &cwd)
         };

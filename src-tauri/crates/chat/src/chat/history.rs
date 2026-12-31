@@ -7,9 +7,9 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::super::agents::{AgentAdapter, Agents, ForkLaunch, ForkMethod, ForkRequest};
 use super::{
-    blocking, checkpoints, conversation_store, handoff_store, model, start_session, tabs, turns,
-    ChatOwner, ChatRegistry, ChatStatus, Conversation, ConversationFork, ProviderOutput,
-    SessionSetup, Shared,
+    blocking, checkpoints, conversation_store, handoff_store, has_messages, model, start_session,
+    tabs, turns, ChatOwner, ChatRegistry, ChatStatus, Conversation, ConversationFork,
+    ProviderOutput, SessionSetup, Shared,
 };
 
 fn history_item(
@@ -288,7 +288,10 @@ pub async fn chat_history<R: Runtime>(
                         remember: fork_remember,
                         notify: fork_notify,
                         pending_resolution: None,
-                        questions: Some(super::questions::QuestionLog::new(&app_data)),
+                        questions: Some(
+                            super::questions::QuestionLog::new(&app_data)
+                                .for_task(&fork_owner.task_id),
+                        ),
                         idle_compaction: Some(fork_idle_compaction),
                     };
                     let session = start_session(&fork_owner, launch, handoff, setup)?;
@@ -363,10 +366,14 @@ pub async fn chat_history<R: Runtime>(
             }
         };
         let previous = if let Some((id, session, fork)) = replacement {
-            let (cwd, link) = {
+            let (cwd, link, written) = {
                 let state = session.shared.lock().unwrap();
                 let link = state.handoff.as_ref().map(|handoff| handoff.link.clone());
-                (state.turns.folders()[0].clone(), link)
+                (
+                    state.turns.folders()[0].clone(),
+                    link,
+                    has_messages(&state.snapshot.items),
+                )
             };
             if let (Some(link), Ok(store)) = (link, handoff_store(&app)) {
                 store.link(&task_id, &agent, &id, &link);
@@ -379,6 +386,7 @@ pub async fn chat_history<R: Runtime>(
                         conversation_id: id,
                         cwd,
                         fork: Some(fork),
+                        written,
                     },
                 )
             });
@@ -405,6 +413,7 @@ pub async fn chat_history<R: Runtime>(
                             .ok_or("Fork has no conversation ID")?,
                         cwd: state.turns.folders()[0].clone(),
                         fork: None,
+                        written: has_messages(&state.snapshot.items),
                     },
                 )?;
             }

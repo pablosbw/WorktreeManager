@@ -12,7 +12,10 @@ const linearMock = vi.hoisted(() => ({
   current: null as null | Record<string, ReturnType<typeof vi.fn>>,
 }));
 const createIssue = vi.fn<NewWorktreeModalPropsForTest["onCreateIssue"]>();
-vi.mock("../../contexts/useLinear", () => ({ useLinear: () => linearMock.current }));
+vi.mock("../../contexts/useLinear", () => ({
+  useLinear: () => linearMock.current,
+  useTrackerName: () => "Linear",
+}));
 vi.mock("../../hooks/useEditorOcclusion", () => ({ useEditorOcclusion: vi.fn() }));
 vi.mock("../../services/store", () => ({ persist: vi.fn() }));
 vi.mock("../../services/taskSessions", () => ({ closeTaskSessions: vi.fn() }));
@@ -168,7 +171,6 @@ it("creates the Linear issue first and uses its branch name for the task", async
   expect(onCreated.mock.calls[0][0]).toMatchObject({
     branchName: "me/wor-1-new-thing",
     linearIssue: { id: "issue-1", identifier: "WOR-1" },
-    startIssue: true,
   });
   expect(linearMock.current.forgetSuggestions).toHaveBeenCalledOnce();
 });

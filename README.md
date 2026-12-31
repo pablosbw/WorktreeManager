@@ -2,13 +2,13 @@
 
 ![WorktreeManager logo](assets/logo.png)
 
-A macOS app for managing Git worktrees and Linear issues, built with Tauri, React, and TypeScript.
+A macOS app for managing Git worktrees and Linear or ClickUp issues, built with Tauri, React, and TypeScript.
 
 - Group local repositories into workspaces; create a task with one worktree per repository.
-- Create branches from Linear issues and track Git status and linked PRs.
+- Create branches from Linear issues or ClickUp tasks and track Git status and linked PRs.
 - Snooze tasks until a date, and move finished ones (issue done, PRs merged or closed, or inactive) to a collapsed Finished section; optionally delete tasks left there for a set number of days.
 - Open tasks in Cursor or Zed, or use VSCode, Claude Code, Codex and OpenCode inside the app.
-- Use an independent VSCode editor inside the app per task (macOS 14+).
+- Use an independent VSCode editor inside the app per task (macOS 14+ or Windows x64).
 - Keep optional Obsidian task notes, archived when tasks are removed.
 - Manage workspaces and tasks from the UI or the local `wtm` CLI.
 
@@ -23,15 +23,43 @@ You can also launch from Spotlight. The app offers updates automatically; `brew 
 
 The app is not notarized. Homebrew handles download quarantine; for a direct download, right-click the app and choose **Open** on first launch.
 
-On first launch, configure Linear with a [personal API key](https://linear.app/settings/api), then add a workspace with your local repositories. Each repository has a configurable worktree directory, defaulting to `~/Documents/.worktreemanager/worktrees/<repo-name-slug>`.
+On first launch, configure Linear with a [personal API key](https://linear.app/settings/api) or ClickUp with a [personal token](https://app.clickup.com/settings/apps), which starts with `pk_`, then add a workspace with your local repositories. Each repository has a configurable worktree directory, defaulting to `~/Documents/.worktreemanager/worktrees/<repo-name-slug>`.
 
 ## Local CLI
 
-Homebrew installs `wtm` alongside the app. Run `wtm` to open it and `wtm --help` for commands, JSON inputs, and examples. Commands operate on the running app after it finishes loading. Manage Linear credentials in the UI; the CLI never accepts or returns them.
+Homebrew installs `wtm` alongside the app. Run `wtm` to open it and `wtm --help` for commands, JSON inputs, and examples. Commands operate on the running app after it finishes loading. Manage Linear and ClickUp credentials in the UI; the CLI never accepts or returns them.
+
+Each workspace uses the tracker its key belongs to, and the `wtm linear` commands work with both. With ClickUp:
+
+- Lists take the place of teams, and new tasks go to the List you choose.
+- Searching covers the 300 most recently updated open tasks of each ClickUp Workspace. Paste a task's ID or URL to find any other.
+- Linked PRs are the ones opened from the task's branches, read with the [GitHub CLI](https://cli.github.com), and those whose URL is in the ClickUp task's description.
+- Projects and the automations that publish issues only work with Linear.
 
 Task setup copies configured editor/environment files from the source repository and runs its dependency setup; it can require network access. It does not transfer another task's code or sessions. If creation or deletion fails, inspect the reported partial results before retrying.
 
 Python setup runs `uv sync --locked` when the repository root contains both `pyproject.toml` and `uv.lock`. Otherwise, a standalone `requirements.txt` uses `python3 -m venv .venv` and installs into that environment with pip. Setup preserves existing `.venv` paths and skips other Python managers or ambiguous configurations. It requires uv or Python 3 to be installed; failures produce a warning without removing the task. This applies to newly created tasks; existing worktrees need their repository's setup run manually.
+
+A repository can declare a `start` script, such as its development server, under `[scripts]` in `.worktreemanager.toml`. An open task then shows a Start button for that repository, and `wtm task start` does the same. The script runs in the task's worktree after you approve its content once, and stops when you stop it, close or delete the task, or quit the app.
+
+If the task started from an existing branch or its origin is unknown, approval applies only to that checkout for the current app session.
+
+For several launch options, replace the single `start` string with a table. The arrow selects a variant and Start runs it. Only one variant per repository can run in a task at a time. The CLI uses the default unless you pass `--variant Snapshot`. Use `wtm task start-status <id>` to list variants, default first.
+
+```toml
+[scripts.start]
+default = "Local"
+Local = "pnpm run tauri:dev:local"
+Snapshot = "pnpm run tauri:dev:snapshot"
+```
+
+```toml
+[scripts]
+setup = "pnpm install"
+start = "pnpm dev"
+```
+
+Web links in a task's chat, and those a program marks as links in its terminal, open in a browser panel beside it, where one click opens the page in your default browser. `wtm task browse <id> <url>` opens a page there too. Pages keep their own sign-ins, separate from your browser's.
 
 ## Editors and notes
 
@@ -41,7 +69,7 @@ OpenCode chats in the composer too: install its CLI 1.18.0 or newer (`brew insta
 
 Grok Build chats in the composer as well: install its CLI (`curl -fsSL https://x.ai/cli/unified/install.sh | bash`), select **Grok Build**, and sign in with `grok login` or the chat's **Sign in to Grok Build** button. It runs in the permission mode your Grok settings pick, and the chat treats task worktrees as trusted folders, so it reads the repository's instructions, skills and hooks. Its conversations are the same ones Grok lists in that folder. Automations do not offer it yet.
 
-**VSCode** is the default editor. Click **Install editor** when opening your first task. Existing external VS Code preferences switch to the integrated version automatically, and the retired OpenCode web view switches to the OpenCode chat. Conversations of that web view stay in the app data folder, under `opencode/tasks/`. Editors and agent terminals keep running while you switch tasks. Close them explicitly, delete the task, or quit the app to end their sessions.
+**VSCode** is the default editor. Click **Install editor** when opening your first task. List extension IDs (`publisher.name`) under **Settings → VSCode → Extensions** to install them from Open VSX for every workspace before its editor starts; removing one there does not uninstall it. Existing external VS Code preferences switch to the integrated version automatically, and the retired OpenCode web view switches to the OpenCode chat. Conversations of that web view stay in the app data folder, under `opencode/tasks/`. Editors and agent terminals keep running while you switch tasks. Close them explicitly, delete the task, or quit the app to end their sessions.
 
 The embedded VSCode follows the app theme as a default: it recolors its built-in Dark Modern or Light Modern theme and never writes your editor settings. A theme you pick inside the editor wins over the app theme. To follow the app again, remove `workbench.colorTheme` from the editor's user settings.
 
@@ -96,7 +124,7 @@ The [built-in transcript](src-tauri/crates/chat/src/agents/replay/transcript.jso
 
 ### Windows
 
-The app builds and runs from source on Windows 10 (1803+) and 11; there is no Windows installer or in-app update yet. The embedded VS Code is not available there: choosing it opens desktop VS Code instead. Requires [Git for Windows](https://git-scm.com/downloads/win) (its Git Bash runs the app's commands and tools), Rust with the MSVC toolchain and the Visual Studio C++ Build Tools, Node.js 22.13+, and the pinned pnpm. WebView2 ships with Windows 11.
+The app builds and runs from source on Windows 10 (1803+) and 11; there is no Windows installer or in-app update yet. Coder publishes no Windows build of code-server, so the embedded VS Code downloads one this repository builds from code-server's npm package (the **Embedded editor for Windows** workflow, using `scripts/build-code-server-windows.sh`). Requires [Git for Windows](https://git-scm.com/downloads/win) (its Git Bash runs the app's commands and tools), Rust with the MSVC toolchain and the Visual Studio C++ Build Tools, Node.js 22.13+, and the pinned pnpm. WebView2 ships with Windows 11.
 
 The package scripts use Unix shell syntax, so start development from PowerShell directly:
 

@@ -7,8 +7,9 @@ import { normalizeRepoScripts } from "../utils";
 import { AttentionBridge } from "./attention";
 import { isCatalogAgent } from "./agents";
 import { snoozeInstant } from "./snooze";
+import { isWebUrl } from "./taskBrowser";
 import { getTaskSetup, reviewableSetups } from "./taskSetup";
-import { MarkedIssueInput, NewIssueInput } from "./linear";
+import { IssueCreateInput, MarkedIssueInput, NewIssueInput, ProjectCreateInput } from "./linear";
 import {
   Operations,
   OperationError,
@@ -336,6 +337,82 @@ function markedIssueInput(params: Record<string, unknown>): MarkedIssueInput {
   };
 }
 
+/** Markdown kept as written; blank means none. */
+function markdown(value: unknown, field: string): string | undefined {
+  if (typeof value !== "string")
+    throw new OperationError("invalid_params", `${field} must be a string.`);
+  return value.trim() ? value : undefined;
+}
+
+function names(value: unknown, field: string): string[] {
+  if (!Array.isArray(value))
+    throw new OperationError("invalid_params", `${field} must be a list of names.`);
+  return [...new Set(value.map(text))];
+}
+
+function issueCreateInput(value: unknown): IssueCreateInput {
+  const input = object(value, [
+    "team",
+    "title",
+    "description",
+    "project",
+    "milestone",
+    "assignee",
+    "labels",
+    "priority",
+    "state",
+  ]);
+  const result: IssueCreateInput = { team: text(input.team), title: text(input.title) };
+  if (input.description !== undefined)
+    result.description = markdown(input.description, "description");
+  for (const field of ["project", "milestone", "state"] as const)
+    if (input[field] !== undefined) result[field] = text(input[field]);
+  if (input.assignee !== undefined)
+    result.assignee = input.assignee === null ? null : text(input.assignee);
+  if (input.labels !== undefined) result.labels = names(input.labels, "labels");
+  if (input.priority !== undefined) {
+    const priority = input.priority;
+    if (typeof priority !== "number" || !Number.isInteger(priority) || priority < 0 || priority > 4)
+      throw new OperationError(
+        "invalid_params",
+        "priority must be 0 (none), 1 (urgent), 2 (high), 3 (medium) or 4 (low)."
+      );
+    result.priority = priority;
+  }
+  if (result.milestone && !result.project)
+    throw new OperationError("invalid_params", "milestone needs project.");
+  return result;
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function projectCreateInput(value: unknown): ProjectCreateInput {
+  const input = object(value, [
+    "name",
+    "teams",
+    "description",
+    "content",
+    "lead",
+    "status",
+    "startDate",
+    "targetDate",
+  ]);
+  const result: ProjectCreateInput = { name: text(input.name), teams: names(input.teams, "teams") };
+  if (!result.teams.length)
+    throw new OperationError("invalid_params", "teams needs at least one team.");
+  for (const field of ["description", "content"] as const)
+    if (input[field] !== undefined) result[field] = markdown(input[field], field);
+  for (const field of ["lead", "status"] as const)
+    if (input[field] !== undefined) result[field] = text(input[field]);
+  for (const field of ["startDate", "targetDate"] as const) {
+    if (input[field] === undefined) continue;
+    if (typeof input[field] !== "string" || !DATE.test(input[field]))
+      throw new OperationError("invalid_params", `${field} must be a YYYY-MM-DD date.`);
+    result[field] = input[field];
+  }
+  return result;
+}
+
 const DEFAULT_RUNS_PAGE = 20;
 
 function pageLimit(value: unknown): number {
@@ -447,6 +524,7 @@ function taskAttention(attention: AttentionBridge | undefined, direction: unknow
 /** What the CLI shows in the app, as clicking it there would. */
 export interface NavigationBridge {
   openTask: (task: Task) => void;
+  browse: (task: Task, url: string) => void;
   selectWorkspace: (id: string) => void;
 }
 
@@ -558,6 +636,7 @@ export async function dispatchCliBridge(
       "task.create": ["input"],
       "task.link-issue": ["id", "issue"],
       "task.open": ["id"],
+      "task.browse": ["id", "url"],
       "task.pin": ["id"],
       "task.unpin": ["id"],
       "task.reorder": ["id", "to"],
@@ -571,6 +650,9 @@ export async function dispatchCliBridge(
       "task.setup": ["id"],
       "task.setup-retry": ["id", "repo", "detected"],
       "task.setup-stop": ["id", "repo"],
+      "task.start": ["id", "repo", "variant"],
+      "task.start-status": ["id"],
+      "task.start-stop": ["id", "repo"],
       "task.chat": [
         "id",
         "agent",
@@ -647,7 +729,6 @@ export async function dispatchCliBridge(
       "settings.list": [],
       "settings.get": ["key"],
       "settings.set": ["key", "value", "reassign"],
-      "linear.issue-create": ["input"],
       "linear.issue-start": ["workspaceId", "issue"],
       "linear.issue": ["workspaceId", "issue"],
       "linear.issue-upsert": [
@@ -662,6 +743,11 @@ export async function dispatchCliBridge(
       ],
       "linear.issue-state": ["workspaceId", "marker", "state", "issue"],
       "task.log-append": ["id", "entry", "key"],
+      "linear.teams": ["workspaceId"],
+      "linear.projects": ["workspaceId", "team"],
+      "linear.project-get": ["workspaceId", "project"],
+      "linear.project-create": ["workspaceId", "input"],
+      "linear.issue-create": ["workspaceId", "input"],
     };
     if (
       !Object.hasOwn(allowed, request.method) ||
@@ -750,6 +836,15 @@ export async function dispatchCliBridge(
         result = task;
         break;
       }
+      case "task.browse": {
+        const task = operations.task(text(params.id));
+        const url = text(params.url);
+        if (!isWebUrl(url))
+          throw new OperationError("invalid_params", "url must be an http or https address.");
+        appNavigation(app.navigation).browse(task, url);
+        result = task;
+        break;
+      }
       case "task.pin":
       case "task.unpin": {
         const id = text(params.id);
@@ -800,7 +895,7 @@ export async function dispatchCliBridge(
         if (params.detected !== undefined && typeof params.detected !== "boolean")
           throw new OperationError("invalid_params", "detected must be a boolean.");
         const id = text(params.id);
-        const repoId = operations.setupRepoId(id, optionalText(params.repo));
+        const repoId = operations.memberRepoId(id, optionalText(params.repo));
         return {
           ok: true,
           ...(await operations.rerunRepoSetup(id, repoId, params.detected ? "detected" : "retry")),
@@ -808,8 +903,27 @@ export async function dispatchCliBridge(
       }
       case "task.setup-stop": {
         const id = text(params.id);
-        const repoId = operations.setupRepoId(id, optionalText(params.repo));
+        const repoId = operations.memberRepoId(id, optionalText(params.repo));
         await operations.stopRepoSetup(id, repoId);
+        result = { taskId: id, repoId, stopping: true };
+        break;
+      }
+      case "task.start": {
+        const id = text(params.id);
+        const repoId = operations.memberRepoId(id, optionalText(params.repo));
+        const { status, variant } = await operations.startRepo(id, repoId, {
+          variant: optionalText(params.variant),
+        });
+        result = { taskId: id, repoId, status, variant };
+        break;
+      }
+      case "task.start-status":
+        result = await operations.listRepoStarts(text(params.id));
+        break;
+      case "task.start-stop": {
+        const id = text(params.id);
+        const repoId = operations.memberRepoId(id, optionalText(params.repo));
+        await operations.stopRepoStart(id, repoId);
         result = { taskId: id, repoId, stopping: true };
         break;
       }
@@ -1092,6 +1206,13 @@ export async function dispatchCliBridge(
         });
         break;
       case "linear.issue-create": {
+        if (params.workspaceId !== undefined) {
+          result = await operations.createLinearIssue(
+            text(params.workspaceId),
+            issueCreateInput(params.input)
+          );
+          break;
+        }
         const { workspaceId, issue } = newIssueInput(params.input);
         result = await operations.createIssue(workspaceId, issue);
         break;
@@ -1114,6 +1235,24 @@ export async function dispatchCliBridge(
           text(params.marker),
           text(params.state),
           params.issue == null ? undefined : text(params.issue)
+        );
+        break;
+      case "linear.teams":
+        result = await operations.linearTeams(text(params.workspaceId));
+        break;
+      case "linear.projects":
+        result = await operations.linearProjects(
+          text(params.workspaceId),
+          optionalText(params.team)
+        );
+        break;
+      case "linear.project-get":
+        result = await operations.linearProject(text(params.workspaceId), text(params.project));
+        break;
+      case "linear.project-create":
+        result = await operations.createLinearProject(
+          text(params.workspaceId),
+          projectCreateInput(params.input)
         );
         break;
       case "task.log-append":

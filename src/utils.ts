@@ -18,7 +18,19 @@ export function timeAgo(epoch: number): { label: string; stale: boolean; verySta
   return { label, stale: days >= 3 && days < 7, veryStale: days >= 7 };
 }
 
+/** Marks a workspace whose issues are in ClickUp; `clickup:<Workspace id>` when it is known. */
+export const CLICKUP_ORG_KEY = "clickup";
+
+export const isClickUpOrg = (orgUrlKey?: string | null): boolean =>
+  orgUrlKey?.split(":")[0] === CLICKUP_ORG_KEY;
+
 export function linearIssueUrl(identifier: string, orgUrlKey?: string | null): string {
+  if (isClickUpOrg(orgUrlKey)) {
+    const taskId = /^CU-(.+)$/.exec(identifier)?.[1];
+    const workspace = orgUrlKey?.split(":")[1];
+    const path = taskId ?? (workspace ? `${workspace}/${identifier}` : identifier);
+    return `https://app.clickup.com/t/${path}`;
+  }
   return orgUrlKey
     ? `https://linear.app/${orgUrlKey}/issue/${identifier}`
     : `https://linear.app/issue/${identifier}`;

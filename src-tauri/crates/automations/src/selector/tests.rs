@@ -10,7 +10,7 @@ use super::script::ScriptSelector;
 use super::*;
 use crate::store::events::RunTrigger;
 use crate::store::{AutomationState, Claim};
-use wtm_base::github::GithubError;
+use wtm_base::service::{Service, ServiceError};
 
 mod claims;
 
@@ -37,7 +37,7 @@ impl Drop for Scratch {
 }
 
 struct FakeSelector {
-    output: Result<SelectorOutput, String>,
+    output: Result<SelectorOutput, ServiceError>,
     input: RefCell<Option<SelectorInput>>,
 }
 
@@ -63,25 +63,32 @@ impl FakeSelector {
         }
     }
 
+    fn unreachable(error: &str) -> Self {
+        Self {
+            output: Err(ServiceError::unreachable(Service::Linear, error.into())),
+            input: RefCell::new(None),
+        }
+    }
+
     fn input(&self) -> SelectorInput {
         self.input.borrow().clone().expect("the selector ran")
     }
 }
 
 impl Selector for FakeSelector {
-    fn select(&self, input: &SelectorInput) -> Result<SelectorOutput, String> {
+    fn select(&self, input: &SelectorInput) -> Result<SelectorOutput, ServiceError> {
         *self.input.borrow_mut() = Some(input.clone());
         self.output.clone()
     }
 }
 
 struct FakePullRequests {
-    open: Result<Vec<OpenPullRequest>, GithubError>,
+    open: Result<Vec<OpenPullRequest>, ServiceError>,
     asked: Mutex<Vec<String>>,
 }
 
 impl FakePullRequests {
-    fn answering(open: Result<Vec<OpenPullRequest>, GithubError>) -> Self {
+    fn answering(open: Result<Vec<OpenPullRequest>, ServiceError>) -> Self {
         Self {
             open,
             asked: Mutex::default(),
@@ -90,7 +97,7 @@ impl FakePullRequests {
 }
 
 impl OpenPullRequests for FakePullRequests {
-    fn open(&self, urls: &[String]) -> Result<Vec<OpenPullRequest>, GithubError> {
+    fn open(&self, urls: &[String]) -> Result<Vec<OpenPullRequest>, ServiceError> {
         *self.asked.lock().unwrap() = urls.to_vec();
         self.open.clone()
     }
@@ -494,7 +501,7 @@ fn a_github_failure_that_may_pass_fails_the_run_without_counting_towards_the_pau
     for stderr in ["gh: HTTP 503", "gh: API rate limit exceeded (HTTP 403)"] {
         let run_id = claim(&store, false);
         let selector = FakeSelector::items(vec![candidate("a", "1")]);
-        let failing = FakePullRequests::answering(Err(GithubError::from_exit(Some(1), stderr)));
+        let failing = FakePullRequests::answering(Err(ServiceError::from_gh_exit(Some(1), stderr)));
 
         let selection = select(&pass(&store, &run_id, &policy), &selector, &failing).unwrap();
 
@@ -509,6 +516,26 @@ fn a_github_failure_that_may_pass_fails_the_run_without_counting_towards_the_pau
             "{shown}"
         );
     }
+    assert_eq!(store.state(NAME).unwrap().consecutive_failures, 0);
+}
+
+#[test]
+fn a_queue_out_of_reach_fails_the_run_without_counting_towards_the_pause() {
+    let scratch = Scratch::new();
+    let store = scratch.store();
+    let run_id = claim(&store, false);
+
+    let selection = select(
+        &pass(&store, &run_id, &policy()),
+        &FakeSelector::unreachable("Linear answered 503"),
+        &no_busy_files(),
+    );
+
+    assert_eq!(
+        selection,
+        Ok(Selection::Failed("Linear answered 503".into()))
+    );
+    assert_eq!(store.run(NAME, &run_id).unwrap().status, RunStatus::Failed);
     assert_eq!(store.state(NAME).unwrap().consecutive_failures, 0);
 }
 
@@ -890,27 +917,29 @@ fn the_script_selector_fails_on_exit_code_timeout_or_empty_command() {
     let exited = script(&scratch, "echo broken >&2; exit 3", Duration::from_secs(30))
         .select(&input())
         .unwrap_err();
-    assert_eq!(exited, "selector exited with 3: broken");
+    assert_eq!(exited.to_string(), "selector exited with 3: broken");
 
     let killed = script(&scratch, "kill -9 $$", Duration::from_secs(30))
         .select(&input())
         .unwrap_err();
     assert!(
-        killed.starts_with("selector exited with a signal"),
+        killed
+            .to_string()
+            .starts_with("selector exited with a signal"),
         "{killed}"
     );
 
     let timed_out = script(&scratch, "sleep 10", Duration::from_millis(100))
         .select(&input())
         .unwrap_err();
-    assert_eq!(timed_out, "selector timed out after 0s");
+    assert_eq!(timed_out.to_string(), "selector timed out after 0s");
 
     let empty = ScriptSelector {
         argv: Vec::new(),
         ..script(&scratch, "", Duration::from_secs(1))
     };
     assert_eq!(
-        empty.select(&input()).unwrap_err(),
+        empty.select(&input()).unwrap_err().to_string(),
         "selector: empty command"
     );
 }
@@ -919,11 +948,11 @@ fn the_script_selector_fails_on_exit_code_timeout_or_empty_command() {
 struct CanceledWhileSelecting<'a> {
     store: &'a RunStore,
     run_id: &'a str,
-    output: Result<SelectorOutput, String>,
+    output: Result<SelectorOutput, ServiceError>,
 }
 
 impl Selector for CanceledWhileSelecting<'_> {
-    fn select(&self, _: &SelectorInput) -> Result<SelectorOutput, String> {
+    fn select(&self, _: &SelectorInput) -> Result<SelectorOutput, ServiceError> {
         let writer = self.store.writer(NAME).unwrap();
         writer.append(self.run_id, &RunEvent::Canceled).unwrap();
         self.output.clone()
